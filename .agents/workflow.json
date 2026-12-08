@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "default_branch": "main",
+  "main_policy": "local",
+  "merge_strategy": "squash",
+  "workspace_mode": "auto",
+  "worktree_root": ".workflow/worktrees",
+  "remote": "origin",
+  "cleanup": {
+    "always": [
+      ".workflow/runtime",
+      "coverage",
+      "dist",
+      "build"
+    ],
+    "cache": {
+      "mode": "threshold",
+      "threshold_mb": 2048,
+      "targets": [
+        ".workflow/cache"
+      ]
+    },
+    "custom_commands": [],
+    "protected": [
+      ".env",
+      ".env.*"
+    ]
+  }
+}

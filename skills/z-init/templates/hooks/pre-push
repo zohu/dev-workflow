@@ -1,0 +1,134 @@
+#!/bin/sh
+set -eu
+
+# Managed by dev-workflow (project-bootstrap). Blocks direct pushes to protected default_branch.
+if [ "${ALLOW_MAIN_PUSH:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+
+policy_info="$(python3 -B - "$repo_root" "$repo_root/.agents/workflow.json" <<'PY'
+import json, math, subprocess, sys
+from pathlib import Path
+
+repo_root, p = Path(sys.argv[1]), Path(sys.argv[2])
+def fail(msg: str) -> None:
+    print(f"[git-workflow] Blocked: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+if not p.exists() and not p.is_symlink():
+    print("main\tlocal")
+    raise SystemExit(0)
+if p.is_symlink() or not p.is_file():
+    fail(f"expected regular file at {p}.")
+try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+except Exception as exc:
+    fail(f"invalid .agents/workflow.json ({exc}).")
+if not isinstance(data, dict):
+    fail(".agents/workflow.json must be a JSON object.")
+
+def req_str(val, name: str) -> str:
+    if not isinstance(val, str) or not val.strip() or val != val.strip():
+        fail(f"invalid '{name}' in .agents/workflow.json (must be a non-empty trimmed string).")
+    return val
+
+def req_str_list(val, name: str) -> None:
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        fail(f"invalid '{name}' in .agents/workflow.json (must be an array of strings).")
+
+if "schema_version" in data:
+    sv = data["schema_version"]
+    if isinstance(sv, bool) or not isinstance(sv, int) or sv < 1:
+        fail("invalid 'schema_version' in .agents/workflow.json (must be integer >= 1).")
+
+default_branch = req_str(data["default_branch"], "default_branch") if "default_branch" in data else "main"
+if (
+    default_branch.startswith("-")
+    or default_branch in {"HEAD", "@"}
+    or subprocess.run(
+        ["git", "check-ref-format", f"refs/heads/{default_branch}"],
+        cwd=str(repo_root),
+        capture_output=True,
+    ).returncode != 0
+):
+    fail(f"invalid 'default_branch' ({default_branch!r}) in .agents/workflow.json.")
+
+main_policy = req_str(data["main_policy"], "main_policy") if "main_policy" in data else "local"
+if main_policy not in {"local", "pr"}:
+    fail(f"invalid 'main_policy' ({main_policy!r}) in .agents/workflow.json.")
+if "merge_strategy" in data and req_str(data["merge_strategy"], "merge_strategy") not in {"squash", "rebase-ff"}:
+    fail(f"invalid 'merge_strategy' ({data['merge_strategy']!r}) in .agents/workflow.json.")
+if "workspace_mode" in data and req_str(data["workspace_mode"], "workspace_mode") not in {"auto", "branch", "worktree"}:
+    fail(f"invalid 'workspace_mode' ({data['workspace_mode']!r}) in .agents/workflow.json.")
+if "worktree_root" in data:
+    wt_raw = req_str(data["worktree_root"], "worktree_root")
+    if wt_raw.startswith("~"):
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (escaping home is forbidden).")
+    wt_p = Path(wt_raw)
+    if wt_p.is_absolute() or not wt_p.parts or ".." in wt_p.parts or wt_p.parts[0] in {".", ""}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must stay under .workflow/).")
+    if len(wt_p.parts) < 2 or wt_p.parts[0].lower() != ".workflow" or wt_p.parts[1].lower() in {"runtime", "cache"}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must live under .workflow/ outside runtime/cache).")
+    real_repo = repo_root.resolve()
+    cur_c = real_repo
+    for seg in wt_p.parts:
+        cur_c = cur_c / seg
+        if cur_c.is_symlink():
+            fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (symlinks forbidden).")
+    wt_res = (real_repo / wt_p).resolve(strict=False)
+    wf_res = (real_repo / ".workflow").resolve(strict=False)
+    if wt_res == real_repo or wt_res == wf_res or not wt_res.is_relative_to(wf_res):
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (escapes .workflow/).")
+    res_parts = wt_res.relative_to(real_repo).parts
+    if len(res_parts) < 2 or res_parts[0].lower() != ".workflow" or res_parts[1].lower() in {"runtime", "cache"}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (resolved path overlaps reserved dir).")
+if "remote" in data:
+    req_str(data["remote"], "remote")
+if "cleanup" in data:
+    cl = data["cleanup"]
+    if not isinstance(cl, dict):
+        fail("invalid 'cleanup' in .agents/workflow.json (must be an object).")
+    for k in ("always", "protected", "custom_commands"):
+        if k in cl:
+            req_str_list(cl[k], f"cleanup.{k}")
+    if "cache" in cl:
+        ca = cl["cache"]
+        if not isinstance(ca, dict):
+            fail("invalid 'cleanup.cache' in .agents/workflow.json (must be an object).")
+        if "mode" in ca and req_str(ca["mode"], "cleanup.cache.mode") not in {"threshold", "always", "manual"}:
+            fail(f"invalid 'cleanup.cache.mode' ({ca['mode']!r}) in .agents/workflow.json.")
+        if "threshold_mb" in ca:
+            th = ca["threshold_mb"]
+            if isinstance(th, bool) or not isinstance(th, (int, float)) or not math.isfinite(th) or th < 0:
+                fail("invalid 'cleanup.cache.threshold_mb' in .agents/workflow.json (must be finite number >= 0).")
+        if "targets" in ca:
+            req_str_list(ca["targets"], "cleanup.cache.targets")
+
+print(f"{default_branch}\t{main_policy}")
+PY
+)" || exit 1
+
+default_branch="$(printf '%s' "$policy_info" | cut -f1)"
+main_policy="$(printf '%s' "$policy_info" | cut -f2)"
+
+if [ "$main_policy" != "pr" ]; then
+  exit 0
+fi
+
+blocked=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/$default_branch" ]; then
+    blocked=1
+  fi
+done
+
+if [ "$blocked" -eq 1 ]; then
+  printf '[git-workflow] Blocked: direct push to protected branch "%s" (main_policy=pr).\n' "$default_branch" >&2
+  printf '  Push a feature branch and merge via PR (workflow.py pr).\n' >&2
+  printf '  Escape hatch: ALLOW_MAIN_PUSH=1 git push ...\n' >&2
+  exit 1
+fi
+
+exit 0

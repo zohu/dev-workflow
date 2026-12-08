@@ -1,0 +1,480 @@
+#!/bin/sh
+set -eu
+
+# Managed by dev-workflow (project-bootstrap). Dynamic policy read from .agents/workflow.json.
+# 1. Enforce mise.toml <= 2-line task rule whenever mise.toml is staged (on any branch).
+if git diff --cached --name-only -- :/mise.toml 2>/dev/null | grep -qx 'mise.toml'; then
+  mise_mode="$(git ls-files --stage -- :/mise.toml 2>/dev/null | awk '{print $1; exit}')"
+  if [ -n "$mise_mode" ]; then
+    if [ "$mise_mode" = "120000" ]; then
+      printf '[git-workflow] Blocked: mise.toml must be a regular file, not a symlink.\n' >&2
+      exit 1
+    fi
+    if [ "$mise_mode" != "100644" ] && [ "$mise_mode" != "100755" ]; then
+      printf '[git-workflow] Blocked: mise.toml must be a regular file (got git mode "%s").\n' "$mise_mode" >&2
+      exit 1
+    fi
+    if [ "$mise_mode" = "100644" ] || [ "$mise_mode" = "100755" ]; then
+      python3 -B - <<'PY'
+from __future__ import annotations
+import datetime, importlib, re, subprocess, sys
+from typing import Any
+
+MAX_LINES = 2
+META_KEYS = {
+    "run", "run_windows", "description", "file", "depends", "depends_post",
+    "wait_for", "alias", "env", "dir", "sources", "outputs", "tools",
+    "quiet", "silent", "raw", "hide", "usage", "shell", "confirm",
+}
+
+def _parse_fallback(text: str) -> dict[str, Any]:
+    if re.search(r"\r(?!\n)", text):
+        raise ValueError("Bare CR is not allowed in TOML")
+    text = text.replace("\r\n", "\n")
+    n, pos = len(text), 0
+    explicit_tables: set[int] = set()
+    inline_tables: set[int] = set()
+    dotted_tables: set[int] = set()
+    aot_lists: set[int] = set()
+    def ws_inline() -> None:
+        nonlocal pos
+        while pos < n and text[pos] in " \t":
+            pos += 1
+    def skip_comment() -> None:
+        nonlocal pos
+        pos += 1
+        while pos < n and text[pos] != "\n":
+            ch = text[pos]
+            if (ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F:
+                raise ValueError("Control character not allowed in comment")
+            pos += 1
+    def ws_all() -> None:
+        nonlocal pos
+        while pos < n:
+            if text[pos] in " \t\n":
+                pos += 1
+            elif text[pos] == "#":
+                skip_comment()
+            else:
+                break
+    def p_basic(ml: bool) -> str:
+        nonlocal pos
+        pos += 3 if ml else 1
+        if ml and text.startswith("\n", pos):
+            pos += 1
+        out: list[str] = []
+        esc_map = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\": "\\"}
+        while pos < n:
+            if ml and text.startswith('"""', pos):
+                pos += 3
+                extra = 0
+                while pos < n and text[pos] == '"' and extra < 2:
+                    out.append('"'); pos += 1; extra += 1
+                return "".join(out)
+            ch = text[pos]
+            if not ml and ch == '"':
+                pos += 1; return "".join(out)
+            if not ml and ch == "\n":
+                raise ValueError("Unterminated basic string")
+            if (ord(ch) < 0x20 and ch not in ("\t\n" if ml else "\t")) or ord(ch) == 0x7F:
+                raise ValueError("Unescaped control character in string")
+            if ch == "\\":
+                pos += 1
+                if pos >= n: raise ValueError("Unterminated escape")
+                e = text[pos]
+                if ml and e in " \t\n":
+                    while pos < n and text[pos] in " \t": pos += 1
+                    if pos < n and text[pos] == "\n":
+                        while pos < n and text[pos] in " \t\n": pos += 1
+                        continue
+                    raise ValueError("Invalid multiline escape")
+                if e in esc_map: out.append(esc_map[e]); pos += 1
+                elif e == "u" and pos + 5 <= n:
+                    h4 = text[pos+1:pos+5]
+                    if not re.fullmatch(r"[0-9a-fA-F]{4}", h4): raise ValueError("Invalid hex escape")
+                    cp = int(h4, 16)
+                    if 0xD800 <= cp <= 0xDFFF: raise ValueError("Invalid surrogate escape")
+                    out.append(chr(cp)); pos += 5
+                elif e == "U" and pos + 9 <= n:
+                    h8 = text[pos+1:pos+9]
+                    if not re.fullmatch(r"[0-9a-fA-F]{8}", h8): raise ValueError("Invalid hex escape")
+                    cp = int(h8, 16)
+                    if 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF: raise ValueError("Invalid Unicode escape")
+                    out.append(chr(cp)); pos += 9
+                else: raise ValueError(f"Invalid escape \\{e}")
+                continue
+            out.append(ch); pos += 1
+        raise ValueError("Unterminated string")
+    def p_lit(ml: bool) -> str:
+        nonlocal pos
+        pos += 3 if ml else 1
+        if ml and text.startswith("\n", pos):
+            pos += 1
+        s = pos
+        if ml:
+            e = text.find("'''", pos)
+            if e == -1: raise ValueError("Unterminated multiline literal string")
+            pos = e + 3
+            extra = ""
+            while pos < n and text[pos] == "'" and len(extra) < 2:
+                extra += "'"; pos += 1
+            lit_val = text[s:e] + extra
+            for ch in lit_val:
+                if (ord(ch) < 0x20 and ch not in "\t\n") or ord(ch) == 0x7F:
+                    raise ValueError("Control character not allowed in multiline literal string")
+            return lit_val
+        e = text.find("'", pos); nl = text.find("\n", pos)
+        if e == -1 or (nl != -1 and nl < e): raise ValueError("Unterminated literal string")
+        lit_val = text[s:e]
+        for ch in lit_val:
+            if (ord(ch) < 0x20 and ch != "\t") or ord(ch) == 0x7F:
+                raise ValueError("Control character not allowed in literal string")
+        pos = e + 1; return lit_val
+    def p_kpart() -> str:
+        nonlocal pos
+        ws_inline()
+        if pos >= n: raise ValueError("Expected key")
+        if text[pos] == '"': return p_basic(False)
+        if text[pos] == "'": return p_lit(False)
+        s = pos
+        while pos < n and text[pos].isascii() and (text[pos].isalnum() or text[pos] in "_-"): pos += 1
+        if pos == s: raise ValueError("Invalid key")
+        return text[s:pos]
+    def p_kpath() -> list[str]:
+        nonlocal pos
+        parts = [p_kpart()]
+        while True:
+            ws_inline()
+            if pos < n and text[pos] == ".": pos += 1; parts.append(p_kpart())
+            else: break
+        return parts
+    def p_scalar(tok: str) -> Any:
+        if tok == "true": return True
+        if tok == "false": return False
+        if re.fullmatch(r"0x[0-9a-fA-F](?:_?[0-9a-fA-F])*", tok): return int(tok.replace("_", ""), 16)
+        if re.fullmatch(r"0o[0-7](?:_?[0-7])*", tok): return int(tok.replace("_", ""), 8)
+        if re.fullmatch(r"0b[01](?:_?[01])*", tok): return int(tok.replace("_", ""), 2)
+        if re.fullmatch(r"[+-]?(?:0|[1-9](?:_?[0-9])*)", tok): return int(tok.replace("_", ""), 10)
+        if re.fullmatch(r"[+-]?(?:inf|nan)", tok): return float(tok)
+        if re.fullmatch(r"[+-]?(?:0|[1-9](?:_?[0-9])*)(?:\.[0-9](?:_?[0-9])*(?:[eE][+-]?[0-9](?:_?[0-9])*)?|[eE][+-]?[0-9](?:_?[0-9])*)", tok):
+            return float(tok.replace("_", ""))
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", tok):
+            datetime.date.fromisoformat(tok); return ("_toml_date", tok)
+        if re.fullmatch(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?", tok):
+            datetime.time.fromisoformat(tok.split(".", 1)[0]); return ("_toml_time", tok)
+        mdt = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2})[Tt ]([0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.[0-9]+)?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))?", tok)
+        if mdt:
+            datetime.date.fromisoformat(mdt.group(1)); datetime.time.fromisoformat(mdt.group(2))
+            if mdt.group(4) is not None and (int(mdt.group(4)) > 23 or int(mdt.group(5)) > 59):
+                raise ValueError(f"Invalid datetime timezone: {tok!r}")
+            return ("_toml_datetime", tok)
+        raise ValueError(f"Invalid TOML scalar value: {tok!r}")
+    def ensure(tbl: dict[str, Any], parts: list[str], *, via_dotted: bool = False) -> dict[str, Any]:
+        cur: Any = tbl
+        for p in parts:
+            if isinstance(cur, list): cur = cur[-1]
+            if id(cur) in inline_tables: raise ValueError(f"Cannot modify inline table at {p!r}")
+            nxt = cur.get(p)
+            if nxt is None:
+                nxt = {}; cur[p] = nxt
+                if via_dotted: dotted_tables.add(id(nxt))
+            elif isinstance(nxt, list):
+                if via_dotted or id(nxt) not in aot_lists or not nxt or not isinstance(nxt[-1], dict): raise ValueError(f"Conflicting table {p!r}")
+                nxt = nxt[-1]
+            elif not isinstance(nxt, dict): raise ValueError(f"Conflicting key {p!r}")
+            elif via_dotted:
+                if id(nxt) in explicit_tables: raise ValueError(f"Cannot extend explicit table {p!r}")
+                dotted_tables.add(id(nxt))
+            cur = nxt
+        if id(cur) in inline_tables: raise ValueError("Cannot modify inline table")
+        return cur
+    def set_nested(tbl: dict[str, Any], parts: list[str], val: Any) -> None:
+        if id(tbl) in inline_tables: raise ValueError("Cannot modify inline table")
+        parent = ensure(tbl, parts[:-1], via_dotted=True) if len(parts) > 1 else tbl
+        if parts[-1] in parent: raise ValueError(f"Duplicate key {parts[-1]!r}")
+        parent[parts[-1]] = val
+    def p_val() -> Any:
+        nonlocal pos
+        ws_inline()
+        if pos >= n: raise ValueError("Expected value")
+        if text.startswith('"""', pos): return p_basic(True)
+        if text.startswith("'''", pos): return p_lit(True)
+        if text[pos] == '"': return p_basic(False)
+        if text[pos] == "'": return p_lit(False)
+        if text[pos] == "[":
+            pos += 1; items: list[Any] = []
+            while True:
+                ws_all()
+                if pos >= n: raise ValueError("Unterminated array")
+                if text[pos] == "]": pos += 1; return items
+                items.append(p_val()); ws_all()
+                if pos < n and text[pos] == ",": pos += 1; continue
+                if pos < n and text[pos] == "]": pos += 1; return items
+                raise ValueError("Invalid array")
+        if text[pos] == "{":
+            pos += 1; tbl: dict[str, Any] = {}
+            while True:
+                ws_inline()
+                if pos >= n: raise ValueError("Unterminated inline table")
+                if text[pos] == "}": pos += 1; inline_tables.add(id(tbl)); return tbl
+                kp = p_kpath(); ws_inline()
+                if pos >= n or text[pos] != "=": raise ValueError("Expected '='")
+                pos += 1; v = p_val()
+                set_nested(tbl, kp, v)
+                ws_inline()
+                if pos < n and text[pos] == ",":
+                    pos += 1; ws_inline()
+                    if pos < n and text[pos] == "}": raise ValueError("Trailing comma in inline table")
+                    continue
+                if pos < n and text[pos] == "}": pos += 1; inline_tables.add(id(tbl)); return tbl
+                raise ValueError("Invalid inline table")
+        s = pos
+        while pos < n and text[pos] not in ",]}#\r\n": pos += 1
+        tok = text[s:pos].strip(" \t")
+        if not tok: raise ValueError("Empty value")
+        return p_scalar(tok)
+    root: dict[str, Any] = {}
+    cur = root
+    while True:
+        ws_all()
+        if pos >= n: break
+        if text[pos] == "[":
+            aot = text.startswith("[[", pos); pos += 2 if aot else 1
+            kp = p_kpath(); ws_inline()
+            end_tok = "]]" if aot else "]"
+            if not text.startswith(end_tok, pos): raise ValueError("Expected closing bracket")
+            pos += len(end_tok); ws_inline()
+            if pos < n and text[pos] == "#":
+                skip_comment()
+            if pos < n and text[pos] != "\n": raise ValueError("Unexpected trailing characters")
+            if aot:
+                parent = ensure(root, kp[:-1], via_dotted=False) if len(kp) > 1 else root
+                if kp[-1] not in parent:
+                    arr: list[Any] = []; parent[kp[-1]] = arr; aot_lists.add(id(arr))
+                else:
+                    arr = parent[kp[-1]]
+                    if not isinstance(arr, list) or id(arr) not in aot_lists: raise ValueError(f"Conflicting array-of-tables {kp[-1]!r}")
+                item: dict[str, Any] = {}; arr.append(item); cur = item
+            else:
+                parent = ensure(root, kp[:-1], via_dotted=False) if len(kp) > 1 else root
+                last = kp[-1]
+                if last not in parent:
+                    tgt: dict[str, Any] = {}; parent[last] = tgt
+                else:
+                    existing = parent[last]
+                    if not isinstance(existing, dict): raise ValueError(f"Cannot redefine non-table key {kp!r}")
+                    if id(existing) in explicit_tables or id(existing) in dotted_tables or id(existing) in inline_tables:
+                        raise ValueError(f"Duplicate or immutable table header {kp!r}")
+                    tgt = existing
+                explicit_tables.add(id(tgt))
+                cur = tgt
+            continue
+        kp = p_kpath(); ws_inline()
+        if pos >= n or text[pos] != "=": raise ValueError("Expected '='")
+        pos += 1; v = p_val()
+        set_nested(cur, kp, v)
+        ws_inline()
+        if pos < n and text[pos] == "#":
+            skip_comment()
+        if pos < n and text[pos] != "\n": raise ValueError("Unexpected trailing characters")
+    return root
+
+def count_lines(v: Any) -> int:
+    if isinstance(v, str):
+        return sum(1 for ln in v.splitlines() if ln.strip())
+    if isinstance(v, list):
+        return sum(count_lines(x) for x in v if isinstance(x, (str, list)))
+    return 0
+
+def walk_tasks(prefix: str, node: Any) -> list[tuple[str, str, Any]]:
+    out: list[tuple[str, str, Any]] = []
+    if isinstance(node, (str, list)):
+        if prefix: out.append((prefix, "run", node))
+        return out
+    if not isinstance(node, dict):
+        return out
+    is_task = bool(prefix) and any(k in META_KEYS for k in node)
+    if is_task:
+        for f in ("run", "run_windows"):
+            if f in node: out.append((prefix, f, node[f]))
+    for k, v in node.items():
+        if prefix and (k in META_KEYS or k in {"env", "tools"}):
+            continue
+        cp = f"{prefix}.{k}" if prefix else str(k)
+        if is_task:
+            if isinstance(v, dict): out.extend(walk_tasks(cp, v))
+        elif isinstance(v, (str, list, dict)):
+            out.extend(walk_tasks(cp, v))
+    return out
+
+raw = subprocess.run(["git", "show", ":mise.toml"], capture_output=True, check=True).stdout
+try:
+    text = raw.decode("utf-8")
+    data = importlib.import_module("tomllib").loads(text) if sys.version_info >= (3, 11) else _parse_fallback(text)
+except Exception as exc:
+    print(f"[git-workflow] Blocked: invalid staged mise.toml: {exc}", file=sys.stderr)
+    raise SystemExit(1)
+
+tasks = data.get("tasks") if isinstance(data, dict) else None
+errs: list[str] = []
+if tasks is not None and not isinstance(tasks, dict):
+    errs.append("[tasks] must be a TOML table.")
+elif isinstance(tasks, dict):
+    for name, field, val in walk_tasks("", tasks):
+        cnt = count_lines(val)
+        if cnt > MAX_LINES:
+            errs.append(f"task '{name}' ({field}) has {cnt} lines (limit {MAX_LINES}); move script to scripts/.")
+
+if errs:
+    print("[git-workflow] Blocked: mise.toml exceeds 2-line task limit:", file=sys.stderr)
+    for e in errs:
+        print(f"  - {e}", file=sys.stderr)
+    raise SystemExit(1)
+PY
+    fi
+  fi
+fi
+
+# 2. Enforce workflow.json schema & main_policy commit guard on default_branch.
+if [ "${ALLOW_MAIN_COMMIT:-0}" = "1" ]; then
+  exit 0
+fi
+
+repo_root="$(git rev-parse --show-toplevel)"
+git_dir="$(git rev-parse --git-dir)"
+
+policy_info="$(python3 -B - "$repo_root" "$repo_root/.agents/workflow.json" <<'PY'
+import json, math, subprocess, sys
+from pathlib import Path
+
+repo_root, p = Path(sys.argv[1]), Path(sys.argv[2])
+def fail(msg: str) -> None:
+    print(f"[git-workflow] Blocked: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+if not p.exists() and not p.is_symlink():
+    print("main\tlocal")
+    raise SystemExit(0)
+if p.is_symlink() or not p.is_file():
+    fail(f"expected regular file at {p}.")
+try:
+    data = json.loads(p.read_text(encoding="utf-8"))
+except Exception as exc:
+    fail(f"invalid .agents/workflow.json ({exc}).")
+if not isinstance(data, dict):
+    fail(".agents/workflow.json must be a JSON object.")
+
+def req_str(val, name: str) -> str:
+    if not isinstance(val, str) or not val.strip() or val != val.strip():
+        fail(f"invalid '{name}' in .agents/workflow.json (must be a non-empty trimmed string).")
+    return val
+
+def req_str_list(val, name: str) -> None:
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        fail(f"invalid '{name}' in .agents/workflow.json (must be an array of strings).")
+
+if "schema_version" in data:
+    sv = data["schema_version"]
+    if isinstance(sv, bool) or not isinstance(sv, int) or sv < 1:
+        fail("invalid 'schema_version' in .agents/workflow.json (must be integer >= 1).")
+
+default_branch = req_str(data["default_branch"], "default_branch") if "default_branch" in data else "main"
+if (
+    default_branch.startswith("-")
+    or default_branch in {"HEAD", "@"}
+    or subprocess.run(
+        ["git", "check-ref-format", f"refs/heads/{default_branch}"],
+        cwd=str(repo_root),
+        capture_output=True,
+    ).returncode != 0
+):
+    fail(f"invalid 'default_branch' ({default_branch!r}) in .agents/workflow.json.")
+
+main_policy = req_str(data["main_policy"], "main_policy") if "main_policy" in data else "local"
+if main_policy not in {"local", "pr"}:
+    fail(f"invalid 'main_policy' ({main_policy!r}) in .agents/workflow.json.")
+if "merge_strategy" in data and req_str(data["merge_strategy"], "merge_strategy") not in {"squash", "rebase-ff"}:
+    fail(f"invalid 'merge_strategy' ({data['merge_strategy']!r}) in .agents/workflow.json.")
+if "workspace_mode" in data and req_str(data["workspace_mode"], "workspace_mode") not in {"auto", "branch", "worktree"}:
+    fail(f"invalid 'workspace_mode' ({data['workspace_mode']!r}) in .agents/workflow.json.")
+if "worktree_root" in data:
+    wt_raw = req_str(data["worktree_root"], "worktree_root")
+    if wt_raw.startswith("~"):
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (escaping home is forbidden).")
+    wt_p = Path(wt_raw)
+    if wt_p.is_absolute() or not wt_p.parts or ".." in wt_p.parts or wt_p.parts[0] in {".", ""}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must stay under .workflow/).")
+    if len(wt_p.parts) < 2 or wt_p.parts[0].lower() != ".workflow" or wt_p.parts[1].lower() in {"runtime", "cache"}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must live under .workflow/ outside runtime/cache).")
+    real_repo = repo_root.resolve()
+    cur_c = real_repo
+    for seg in wt_p.parts:
+        cur_c = cur_c / seg
+        if cur_c.is_symlink():
+            fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (symlinks forbidden).")
+    wt_res = (real_repo / wt_p).resolve(strict=False)
+    wf_res = (real_repo / ".workflow").resolve(strict=False)
+    if wt_res == real_repo or wt_res == wf_res or not wt_res.is_relative_to(wf_res):
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (escapes .workflow/).")
+    res_parts = wt_res.relative_to(real_repo).parts
+    if len(res_parts) < 2 or res_parts[0].lower() != ".workflow" or res_parts[1].lower() in {"runtime", "cache"}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (resolved path overlaps reserved dir).")
+if "remote" in data:
+    req_str(data["remote"], "remote")
+if "cleanup" in data:
+    cl = data["cleanup"]
+    if not isinstance(cl, dict):
+        fail("invalid 'cleanup' in .agents/workflow.json (must be an object).")
+    for k in ("always", "protected", "custom_commands"):
+        if k in cl:
+            req_str_list(cl[k], f"cleanup.{k}")
+    if "cache" in cl:
+        ca = cl["cache"]
+        if not isinstance(ca, dict):
+            fail("invalid 'cleanup.cache' in .agents/workflow.json (must be an object).")
+        if "mode" in ca and req_str(ca["mode"], "cleanup.cache.mode") not in {"threshold", "always", "manual"}:
+            fail(f"invalid 'cleanup.cache.mode' ({ca['mode']!r}) in .agents/workflow.json.")
+        if "threshold_mb" in ca:
+            th = ca["threshold_mb"]
+            if isinstance(th, bool) or not isinstance(th, (int, float)) or not math.isfinite(th) or th < 0:
+                fail("invalid 'cleanup.cache.threshold_mb' in .agents/workflow.json (must be finite number >= 0).")
+        if "targets" in ca:
+            req_str_list(ca["targets"], "cleanup.cache.targets")
+
+print(f"{default_branch}\t{main_policy}")
+PY
+)" || exit 1
+
+default_branch="$(printf '%s' "$policy_info" | cut -f1)"
+main_policy="$(printf '%s' "$policy_info" | cut -f2)"
+
+# Allow the very first commit on an unborn repository (after config schema passes).
+if ! git rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+full_ref="$(git symbolic-ref --quiet HEAD 2>/dev/null || true)"
+case "$full_ref" in
+  refs/heads/*) branch="${full_ref#refs/heads/}" ;;
+  *) exit 0 ;;
+esac
+
+if [ "$branch" != "$default_branch" ]; then
+  exit 0
+fi
+
+if [ "$main_policy" = "pr" ]; then
+  printf '[git-workflow] Blocked: "%s" is protected (main_policy=pr). Develop on a feature branch and merge via PR.\n' "$default_branch" >&2
+  printf '  Escape hatch (bootstrap/emergency only): ALLOW_MAIN_COMMIT=1 git commit ...\n' >&2
+  exit 1
+fi
+
+# In local mode, permit legitimate merge/squash/workflow-finish commits on default_branch.
+if [ "${GIT_WORKFLOW_MERGE:-0}" = "1" ] || [ -f "$git_dir/MERGE_HEAD" ] || [ -f "$git_dir/SQUASH_MSG" ]; then
+  exit 0
+fi
+
+printf '[git-workflow] Blocked: direct commits on "%s" are disabled (main_policy=local).\n' "$default_branch" >&2
+printf '  Start a short-lived branch/worktree via workflow.py start <branch>, then merge via workflow.py finish.\n' >&2
+printf '  Escape hatch: ALLOW_MAIN_COMMIT=1 git commit ...\n' >&2
+exit 1

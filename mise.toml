@@ -1,0 +1,19 @@
+# dev-workflow toolchain & short task entrypoints (each task <= 2 lines; multi-line scripts live in scripts/).
+[tools]
+python = "3.14"
+
+[tasks.test]
+description = "Run full unittest suite"
+run = "python3 -B -m unittest discover -s tests -v"
+
+[tasks.rules]
+description = "Run executable repository standards guard"
+run = "python3 -B -m unittest discover -s tests -p \"test_repo_rules.py\" -v"
+
+[tasks.doctor]
+description = "Run strict workflow health check"
+run = "python3 -B skills/z-git/scripts/workflow.py doctor --strict --repo ."
+
+[tasks.verify]
+description = "Run full verification gate (tests, Py3.9 fallback, strict doctor, zero bytecode)"
+run = "sh scripts/verify-all.sh"

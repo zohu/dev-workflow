@@ -1,0 +1,310 @@
+#!/bin/sh
+# Managed by dev-workflow (project-bootstrap). Safe post-merge cleanup & stale branch reminder.
+if [ "${GIT_WORKFLOW_SKIP_POST_MERGE:-0}" = "1" ]; then
+  exit 0
+fi
+
+full_ref="$(git symbolic-ref --quiet HEAD 2>/dev/null || true)"
+case "$full_ref" in
+  refs/heads/*) branch="${full_ref#refs/heads/}" ;;
+  *) exit 0 ;;
+esac
+
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+if [ -z "$repo_root" ]; then
+  exit 0
+fi
+
+python3 -B - "$repo_root" "$branch" <<'PY' 2>/dev/null || true
+import fnmatch, json, os, subprocess, sys, unicodedata
+from pathlib import Path
+
+HARD_NAMES = {".git", ".agents", ".githooks", "agents.md", "claude.md"}
+HARD_GLOBS = (".env", ".env.*")
+
+
+def norm_nfc(value: str) -> str:
+    return unicodedata.normalize("NFC", value)
+
+
+def is_git_repo_dir(path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    git_marker = path / ".git"
+    if git_marker.exists() or git_marker.is_symlink():
+        return True
+    head = path / "HEAD"
+    objects = path / "objects"
+    refs = path / "refs"
+    return (
+        head.is_file()
+        and not head.is_symlink()
+        and objects.is_dir()
+        and not objects.is_symlink()
+        and refs.is_dir()
+        and not refs.is_symlink()
+    )
+
+
+def has_nested_git_repo(root: Path, node: Path) -> bool:
+    try:
+        parts = node.relative_to(root).parts
+    except ValueError:
+        return True
+    cur = root
+    for idx, part in enumerate(parts):
+        cur = cur / part
+        if cur.is_symlink():
+            return False
+        is_last = idx == len(parts) - 1
+        if (not is_last or cur.is_dir()) and is_git_repo_dir(cur):
+            return True
+    return False
+
+
+def has_symlink_component(root: Path, node: Path, *, include_self: bool) -> bool:
+    try:
+        parts = node.relative_to(root).parts
+    except ValueError:
+        return True
+    limit = len(parts) if include_self else max(0, len(parts) - 1)
+    cur = root
+    for part in parts[:limit]:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
+def is_protected(rel_posix: str, extra_protected: list[str], protected_subtrees: set[str]) -> bool:
+    rel_low = norm_nfc(rel_posix).strip("/").lower()
+    if not rel_low or rel_low == "." or rel_low == ".workflow":
+        return True
+    for sub in protected_subtrees:
+        if rel_low == sub or rel_low.startswith(f"{sub}/"):
+            return True
+    parts = rel_low.split("/")
+    for part in parts:
+        if part in HARD_NAMES:
+            return True
+        if any(fnmatch.fnmatch(part, pat) for pat in HARD_GLOBS):
+            return True
+    prefixes = ["/".join(parts[: idx + 1]) for idx in range(len(parts))]
+    for pat in extra_protected:
+        pat_low = norm_nfc(str(pat)).strip("/").lower()
+        if not pat_low:
+            continue
+        if (
+            fnmatch.fnmatch(rel_low, pat_low)
+            or rel_low.startswith(f"{pat_low}/")
+            or fnmatch.fnmatch(parts[-1], pat_low)
+            or any(fnmatch.fnmatch(part, pat_low) for part in parts)
+            or any(fnmatch.fnmatch(pref, pat_low) for pref in prefixes)
+        ):
+            return True
+    return False
+
+
+def main() -> None:
+    repo = Path(sys.argv[1]).resolve()
+    branch = sys.argv[2]
+    default_branch = "main"
+    extra_protected: list[str] = [".env", ".env.*"]
+    cfg_wt_root = ".workflow/worktrees"
+
+    cfg_path = repo / ".agents" / "workflow.json"
+    if cfg_path.is_file() and not has_symlink_component(repo, cfg_path, include_self=True):
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                if data.get("default_branch"):
+                    default_branch = str(data["default_branch"])
+                if isinstance(data.get("worktree_root"), str) and data["worktree_root"].strip():
+                    cfg_wt_root = data["worktree_root"].strip()
+                cleanup_cfg = data.get("cleanup")
+                if isinstance(cleanup_cfg, dict) and isinstance(cleanup_cfg.get("protected"), list):
+                    extra_protected = [str(p) for p in cleanup_cfg["protected"]]
+        except Exception:
+            return
+
+    if branch != default_branch:
+        return
+
+    wt_proc = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain", "-z"],
+        capture_output=True,
+    )
+    if wt_proc.returncode == 0:
+        wt_tokens = [os.fsdecode(tok) for tok in wt_proc.stdout.split(b"\0")]
+    else:
+        wt_proc = subprocess.run(
+            ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+            capture_output=True,
+        )
+        if wt_proc.returncode != 0:
+            return
+        wt_tokens = [os.fsdecode(tok) for tok in wt_proc.stdout.splitlines()]
+
+    active_wt_branches: set[str] = set()
+    secondary_worktrees: list[Path] = []
+    protected_subtrees: set[str] = {".workflow/worktrees"}
+    wt_norm = norm_nfc(cfg_wt_root).strip("/").lower()
+    if wt_norm and not wt_norm.startswith("~") and ".." not in Path(wt_norm).parts:
+        protected_subtrees.add(wt_norm)
+
+    for ln in wt_tokens:
+        if ln.startswith("branch refs/heads/"):
+            active_wt_branches.add(ln[len("branch refs/heads/"):])
+        elif ln.startswith("worktree "):
+            wt_p = Path(ln[len("worktree "):]).resolve()
+            if wt_p != repo:
+                secondary_worktrees.append(wt_p)
+                if wt_p.is_relative_to(repo):
+                    protected_subtrees.add(norm_nfc(wt_p.relative_to(repo).as_posix()).strip("/").lower())
+
+    # 1. Safely clean untracked contents inside .workflow/runtime/ ONLY when no parallel worktrees are active.
+    runtime_dir = repo / ".workflow" / "runtime"
+    if (
+        not secondary_worktrees
+        and runtime_dir.is_dir()
+        and not has_symlink_component(repo, runtime_dir, include_self=True)
+        and not has_nested_git_repo(repo, runtime_dir)
+        and runtime_dir.resolve().is_relative_to(repo)
+        and runtime_dir.resolve().relative_to(repo).as_posix().lower() == ".workflow/runtime"
+    ):
+        ls = subprocess.run(
+            ["git", "-C", str(repo), "ls-files", "--stage", "-z"],
+            capture_output=True,
+        )
+        head_ok = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "HEAD"],
+            capture_output=True,
+        ).returncode == 0
+        head_tree = (
+            subprocess.run(
+                ["git", "-C", str(repo), "ls-tree", "-r", "-z", "HEAD"],
+                capture_output=True,
+            )
+            if head_ok
+            else None
+        )
+        if ls.returncode == 0 and (head_tree is None or head_tree.returncode == 0):
+            tracked: set[str] = set()
+            for raw_item in (ls.stdout or b"").split(b"\0"):
+                if raw_item and b"\t" in raw_item:
+                    meta, raw_path = raw_item.split(b"\t", 1)
+                    item = os.fsdecode(raw_path)
+                    tracked.add(item)
+                    tracked.add(norm_nfc(item))
+                    if meta.startswith(b"160000 "):
+                        sub_norm = norm_nfc(item).strip("/").lower()
+                        if sub_norm:
+                            protected_subtrees.add(sub_norm)
+            if head_tree is not None:
+                for raw_item in (head_tree.stdout or b"").split(b"\0"):
+                    if raw_item and b"\t" in raw_item:
+                        meta, raw_path = raw_item.split(b"\t", 1)
+                        item = os.fsdecode(raw_path)
+                        tracked.add(item)
+                        tracked.add(norm_nfc(item))
+                        if meta.startswith(b"160000 "):
+                            sub_norm = norm_nfc(item).strip("/").lower()
+                            if sub_norm:
+                                protected_subtrees.add(sub_norm)
+
+            ci_proc = subprocess.run(
+                ["git", "-C", str(repo), "config", "--bool", "--get", "core.ignorecase"],
+                capture_output=True,
+                text=True,
+            )
+            ci = ci_proc.returncode == 0 and ci_proc.stdout.strip().lower() == "true"
+            if not ci and (repo / ".git").exists() and (repo / ".GIT").exists():
+                try:
+                    ci = os.path.samefile(repo / ".git", repo / ".GIT")
+                except OSError:
+                    ci = False
+            tracked_nfc = {norm_nfc(x) for x in tracked}
+            tracked_low = {x.lower() for x in tracked_nfc} if ci else set()
+            removed = 0
+
+            def is_tracked(rel_path: str) -> bool:
+                nfc = norm_nfc(rel_path)
+                return rel_path in tracked or nfc in tracked_nfc or (ci and nfc.lower() in tracked_low)
+
+            def clean(node: Path, *, is_root: bool = False) -> bool:
+                nonlocal removed
+                try:
+                    rel = node.relative_to(repo).as_posix()
+                except ValueError:
+                    return False
+                if has_symlink_component(repo, node, include_self=False):
+                    return False
+                if is_protected(rel, extra_protected, protected_subtrees):
+                    return False
+                if node.is_symlink():
+                    resolved = node.resolve(strict=False)
+                    if resolved == repo or not resolved.is_relative_to(repo):
+                        return False
+                    resolved_rel = resolved.relative_to(repo).as_posix()
+                    if is_protected(resolved_rel, extra_protected, protected_subtrees) or has_nested_git_repo(repo, resolved):
+                        return False
+                    if is_tracked(rel):
+                        return False
+                    node.unlink(missing_ok=True)
+                    removed += 1
+                    return True
+                resolved = node.resolve()
+                if resolved == repo or not resolved.is_relative_to(repo):
+                    return False
+                resolved_rel = resolved.relative_to(repo).as_posix()
+                if is_protected(resolved_rel, extra_protected, protected_subtrees) or has_nested_git_repo(repo, resolved):
+                    return False
+                if node.is_file():
+                    if is_tracked(rel) or is_tracked(resolved_rel):
+                        return False
+                    node.unlink(missing_ok=True)
+                    removed += 1
+                    return True
+                if node.is_dir():
+                    if is_git_repo_dir(node):
+                        return False
+                    if not is_root and (is_tracked(rel) or is_tracked(resolved_rel)):
+                        return False
+                    ok = True
+                    for child in list(node.iterdir()):
+                        if not clean(child, is_root=False):
+                            ok = False
+                    if ok and not is_root:
+                        try:
+                            node.rmdir()
+                        except OSError:
+                            ok = False
+                    return ok
+                return False
+
+            clean(runtime_dir, is_root=True)
+            if removed:
+                print(f"[git-workflow] post-merge: cleaned {removed} temporary file(s) under .workflow/runtime/")
+
+    # 2. Report merged stale branches (using full refnames to avoid tag/branch ambiguity).
+    merged = subprocess.run(
+        ["git", "-C", str(repo), "branch", "--format=%(refname)", "--merged", f"refs/heads/{default_branch}"],
+        capture_output=True,
+        text=True,
+    )
+    if merged.returncode == 0:
+        stale: list[str] = []
+        for raw_ref in merged.stdout.splitlines():
+            ref = raw_ref.strip()
+            if not ref.startswith("refs/heads/"):
+                continue
+            b = ref[len("refs/heads/"):]
+            if b and b != default_branch and b not in active_wt_branches:
+                stale.append(b)
+        if stale:
+            print(f"[git-workflow] Stale merged branches: {', '.join(stale)}. Run workflow.py cleanup --prune-branches")
+
+main()
+PY
+
+exit 0

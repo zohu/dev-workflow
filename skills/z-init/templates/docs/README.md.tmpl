@@ -1,0 +1,21 @@
+# {project_name} 文档索引
+
+> 仅保留自动化检查与代码本身无法表达的设计依据、业务意图与工程手册（跟随 Git）；可机检约束进类型/Linter/测试/CI；易失运行态、缓存与隔离 worktree 统一收口在 `.workflow/`（不跟随 Git）。
+
+## 目录结构
+
+- 项目根目录工程约定：
+  - `mise.toml`：统一工具链版本与简短命令入口（每个 task 严禁超过 2 行，由 Git Hook 与 `workflow.py check/doctor` 自动机检）
+  - `scripts/`：除工作流以外的所有项目运维、测试、构建与自动化脚本（超过 2 行的 `mise` 任务全部迁入此处）
+  - `deploy/`：全部部署相关资源（Dockerfile、compose、K8s/Helm、systemd 等）
+- `docs/` 文档组织：
+  - [`rules/`](rules/README.md)：仅记录自动化检查无法捕捉的项目规范与判断性红线
+  - `agents/`：冷启动验证手册（`verify.md`）与高危域不变量清单（`invariants.md`）
+  - `specs/`：中大型/跨会话任务 Spec 与垂直切片任务卡（`docs/specs/<slug>/spec.md` 与 `tasks/`）
+  - `research/`：需长期留存的一手技术/架构调研报告（按需创建；一次性探索放 `.workflow/runtime/research/`）
+  - `adr/`：不可逆架构决策记录（按需创建）
+  - `<领域>/<功能>.md`：按业务或技术领域划分的设计说明（按需创建）
+
+## 领域文档清单
+
+<!-- 新增领域目录后在此补充一行索引，例如：- `auth/`：[登录与鉴权设计](auth/login.md) -->
