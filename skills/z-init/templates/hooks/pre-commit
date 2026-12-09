@@ -404,8 +404,8 @@ if "worktree_root" in data:
     wt_p = Path(wt_raw)
     if wt_p.is_absolute() or not wt_p.parts or ".." in wt_p.parts or wt_p.parts[0] in {".", ""}:
         fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must stay under .workflow/).")
-    if len(wt_p.parts) < 2 or wt_p.parts[0].lower() != ".workflow" or wt_p.parts[1].lower() in {"runtime", "cache"}:
-        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must live under .workflow/ outside runtime/cache).")
+    if len(wt_p.parts) < 2 or wt_p.parts[0].lower() != ".workflow" or wt_p.parts[1].lower() in {"runtime", "cache", "tasks"}:
+        fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (must live under .workflow/ outside runtime/cache/tasks).")
     real_repo = repo_root.resolve()
     cur_c = real_repo
     for seg in wt_p.parts:
@@ -417,7 +417,7 @@ if "worktree_root" in data:
     if wt_res == real_repo or wt_res == wf_res or not wt_res.is_relative_to(wf_res):
         fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (escapes .workflow/).")
     res_parts = wt_res.relative_to(real_repo).parts
-    if len(res_parts) < 2 or res_parts[0].lower() != ".workflow" or res_parts[1].lower() in {"runtime", "cache"}:
+    if len(res_parts) < 2 or res_parts[0].lower() != ".workflow" or res_parts[1].lower() in {"runtime", "cache", "tasks"}:
         fail(f"invalid 'worktree_root' ({wt_raw!r}) in .agents/workflow.json (resolved path overlaps reserved dir).")
 if "remote" in data:
     req_str(data["remote"], "remote")

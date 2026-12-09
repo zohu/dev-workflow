@@ -17,7 +17,7 @@ description: 按 Standards（仓库规范与异味基线）与 Spec（需求规�
    - **未提交改动审查（仅当用户明确要求审 WIP/工作区）**：分别检查三层——`git diff --cached`（暂存区，防止 `MM` 暂存与工作区抵消漏审）、`git diff`（未暂存工作区）与 `git ls-files --others --exclude-standard`（未跟踪文件），并在报告中保留所属层；如同时含相对 `<base>` 的已提交改动，额外附 `git diff <base>...HEAD`。
    - 基点无效或目标范围内全部层的 diff 与新增文件均为空时，立即报错停止，不空转审查。
 2. **定位双轴信源**：
-   - **Spec 轴**：按序查找——① 用户显式传入的规格/契约路径；② 对应 `docs/specs/<slug>/spec.md` 与相关 `tasks/NN-*.md`；③ 本次任务的半页契约或提交说明。若确无规格来源，明确记录“无可用 Spec”并跳过 Spec 轴。
+   - **Spec 轴**：按序查找——① 用户显式传入的规格/契约路径；② 对应 `.workflow/tasks/<slug>/spec.md` 与相关 `tasks/NN-*.md`；③ 本次任务的半页契约或提交说明。若确无规格来源，明确记录“无可用 Spec”并跳过 Spec 轴。
    - **Standards 轴**：扫描仓库规范文件（`AGENTS.md`、`docs/rules/`、`docs/agents/invariants.md`、`CONTRIBUTING.md`、`CODING_STANDARDS.md` 等），叠加 [`references/smell-baseline.md`](references/smell-baseline.md) 中的 Fowler 12 项异味基线。
      - **仓库规范优先**：文档化仓库标准覆盖默认异味基线；**跳过 Linter / 类型检查 / Hook / CI 已机检项**。
      - **区分硬违规与启发判断**：违反仓库规范可判硬问题；基线异味始终标注为启发式判断建议。

@@ -1,6 +1,6 @@
 # {project_name} 文档索引
 
-> 仅保留自动化检查与代码本身无法表达的设计依据、业务意图与工程手册（跟随 Git）；可机检约束进类型/Linter/测试/CI；易失运行态、缓存与隔离 worktree 统一收口在 `.workflow/`（不跟随 Git）。
+> `docs/` 仅保留随代码长期演进的项目永久文档（设计书、实现说明、运维与验证手册、自动化检查无法捕捉的决策依据与红线，跟随 Git）；可机检约束进类型/Linter/测试/CI；临时运行产物、任务过程态（`.workflow/tasks/`）、缓存与隔离 worktree 统一收口在 `.workflow/`（不跟随 Git）。
 
 ## 目录结构
 
@@ -11,10 +11,9 @@
 - `docs/` 文档组织：
   - [`rules/`](rules/README.md)：仅记录自动化检查无法捕捉的项目规范与判断性红线
   - `agents/`：冷启动验证手册（`verify.md`）与高危域不变量清单（`invariants.md`）
-  - `specs/`：中大型/跨会话任务 Spec 与垂直切片任务卡（`docs/specs/<slug>/spec.md` 与 `tasks/`）
   - `research/`：需长期留存的一手技术/架构调研报告（按需创建；一次性探索放 `.workflow/runtime/research/`）
   - `adr/`：不可逆架构决策记录（按需创建）
-  - `<领域>/<功能>.md`：按业务或技术领域划分的设计说明（按需创建）
+  - `<领域>/<功能>.md`：按业务或技术领域划分的永久设计/实现/运维文档（按需创建；单次任务的 Spec 与切片任务卡统一放 `.workflow/tasks/<slug>/`，不进 `docs/`）
 
 ## 领域文档清单
 

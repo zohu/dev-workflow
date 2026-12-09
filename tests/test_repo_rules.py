@@ -187,7 +187,7 @@ def _validate_markdown_links(source_path: Path, text: str, repo_root: Path) -> l
         if dest.startswith(("http://", "https://", "mailto:")):
             continue
         if "<" in dest and ">" in dest:
-            # Template path placeholder such as docs/specs/<slug>/spec.md
+            # Template path placeholder such as .workflow/tasks/<slug>/spec.md
             continue
         if "#" in dest:
             rel_part, anchor_raw = dest.split("#", 1)
@@ -467,6 +467,11 @@ class RepositoryRulesTests(unittest.TestCase):
                 ".runtime/",
                 text,
                 f"Legacy .runtime/ reference found in {path.relative_to(REPO_ROOT)}",
+            )
+            self.assertNotIn(
+                "docs/specs",
+                text,
+                f"Legacy docs/specs reference found in {path.relative_to(REPO_ROOT)} (task state must live under .workflow/tasks/)",
             )
             self.assertFalse(
                 _has_external_tmp_reference(text),

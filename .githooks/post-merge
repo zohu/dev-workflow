@@ -147,7 +147,7 @@ def main() -> None:
 
     active_wt_branches: set[str] = set()
     secondary_worktrees: list[Path] = []
-    protected_subtrees: set[str] = {".workflow/worktrees"}
+    protected_subtrees: set[str] = {".workflow/worktrees", ".workflow/tasks"}
     wt_norm = norm_nfc(cfg_wt_root).strip("/").lower()
     if wt_norm and not wt_norm.startswith("~") and ".." not in Path(wt_norm).parts:
         protected_subtrees.add(wt_norm)

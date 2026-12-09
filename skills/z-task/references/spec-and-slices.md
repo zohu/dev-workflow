@@ -14,9 +14,9 @@
    - 后续 Spec、任务卡、测试命名与代码符号统一沿用术语表词汇；若新需求推翻既有 ADR，必须显式标注冲突并重新立项 ADR。
 4. **高不确定性先原型**：若状态机流转、核心算法边界或 UI 交互无法仅靠文字达成共识，先在 `.workflow/runtime/prototypes/<name>/`（或临时原型分支）做最小可运行原型验证，只将验证出的**关键状态机/Schema/接口形状**提炼进 Spec，原型代码本身不直接混入生产提交。
 
-## 2. Spec 文档规范（`docs/specs/<slug>/spec.md`）
+## 2. Spec 文档规范（`.workflow/tasks/<slug>/spec.md`）
 
-Spec 跟随 Git 存放于 `docs/specs/<slug>/spec.md`，是跨会话、隔离 worktree 与多 Agent 协作的唯一规格真理源。
+Spec 与任务卡属于**单次交付的临时执行态**，统一存放于主仓 `.workflow/tasks/<slug>/`（不进 Git、不放进 `docs/`）。`taskctl.py` 会通过主工作树自动锚定到同一目录，使跨会话、隔离 worktree 与多 Agent 协作共享同一真理源且不污染 Git 提交历史；任务完结后，仅把有长期价值的设计/实现/运维结论沉淀进 `docs/` 对应永久文档或 `docs/adr/`，过程文件随 `.workflow/tasks/<slug>/` 清理。
 
 ### 必填章节与写作要求
 
@@ -58,9 +58,9 @@ Spec 跟随 Git 存放于 `docs/specs/<slug>/spec.md`，是跨会话、隔离 wo
 
 ### Spec 状态机
 
-- `draft` → `ready`（通过 `taskctl.py ready-spec <slug>` 强校验并经用户确认）→ `in-progress`（首张任务卡开工）→ `completed`（通过 `taskctl.py complete-spec <slug>` 校验全部任务卡 `done` 且总验收勾选）。
+- `draft` → `ready`（通过 `taskctl.py ready-spec <slug>` 强校验并经用户确认）→ `in-progress`（首张任务卡开工）→ `completed`（通过 `taskctl.py complete-spec <slug>` 校验全部任务卡 `done` 且总验收勾选；后续由 `workflow.py finish`/`cleanup` 自动清理，或运行 `taskctl.py clean <slug>` 立即清理）。
 
-## 3. 阶段 2 · 垂直切片拆分规范（`docs/specs/<slug>/tasks/NN-<slice>.md`）
+## 3. 阶段 2 · 垂直切片拆分规范（`.workflow/tasks/<slug>/tasks/NN-<slice>.md`）
 
 每张任务卡独立一文件，从 `01` 起按依赖拓扑编号，严禁把多张任务卡混写进单个大清单文件。
 
@@ -101,11 +101,11 @@ Spec 跟随 Git 存放于 `docs/specs/<slug>/spec.md`，是跨会话、隔离 wo
 ## 4. 阶段 3 · Frontier 执行、并行协作与上下文卫生
 
 1. **先算 Frontier 再开工**：始终以 `taskctl.py frontier <slug> --json` 的结果为准，禁止人工肉眼扫目录估算依赖，禁止在 Spec 仍为 `draft` 或前置任务未 `done` 时强行开工。
-2. **稀疏上下文指针**：派发执行者或切新会话实施某张切片时，**只传递路径指针**（`docs/specs/<slug>/spec.md`、`docs/specs/<slug>/tasks/NN-<slice>.md`、`docs/agents/verify.md`、前置提交 SHA），不把整份 Spec 复制粘贴进提示词。
+2. **稀疏上下文指针**：派发执行者或切新会话实施某张切片时，**只传递路径指针**（`.workflow/tasks/<slug>/spec.md`、`.workflow/tasks/<slug>/tasks/NN-<slice>.md`、`docs/agents/verify.md`、前置提交 SHA），不把整份 Spec 复制粘贴进提示词。
 3. **自包含多切片并行协议（不依赖外部技能）**：
-   - **准入条件**：同一 Frontier 上存在 ≥ 2 张无依赖关系的 `ready` 卡片，且每张卡片的**预期写入文件范围互斥**（包含生成文件与测试夹具）；开始前确保主工作区干净并停留在默认主干（`main`），绝不在主工作区直接 `claim` 制造未提交改动。
-   - **隔离工作区与派工**：从同一干净主干 SHA 为每张并行切片执行 `workflow.py start <type>/<slice> --mode worktree`，在项目内 `.workflow/worktrees/<slice>` 建立独立 worktree（由 `z-git` 管理，绝不逃逸出 `.workflow/`）；各切片执行者在**各自 worktree 特性分支内**运行 `taskctl.py claim <slug> <id>`（状态变更随该切片分支提交，互不脏主树），在全新干净上下文中独立开发、运行受影响门禁并提交到对应特性分支；临时日志或探索笔记统一放各自 worktree 内或 `.workflow/runtime/<slice>/`。
-   - **顺序验收与合入**：在受管切片分支内组合成员提交、自测、勾选已验证的验收项，执行 `taskctl.py done <slug> <id>` 并提交。只有该片进入主干后，下游才从主干领取它解锁的卡片。按顺序对每片执行 `workflow.py sync → check`，在同步后的完整 SHA 运行门禁并按 `z-verify` 独立验收。验收有缺陷时在该分支修复并复验。由 `z-git` 按 `main_policy` 执行本地合入或 PR 交付与清理。
+   - **准入条件**：同一 Frontier 上存在 ≥ 2 张无依赖关系的 `ready` 卡片，且每张卡片的**预期写入文件范围互斥**（包含生成文件与测试夹具）；开始前确保主工作区干净并停留在默认主干（`main`）。
+   - **隔离工作区与派工**：从同一干净主干 SHA 为每张并行切片执行 `workflow.py start <type>/<slice> --mode worktree`，在项目内 `.workflow/worktrees/<slice>` 建立独立 worktree（由 `z-git` 管理，绝不逃逸出 `.workflow/`）；各切片执行者在各自 worktree 中运行 `taskctl.py claim <slug> <id>`（自动加锁读写主仓共享的 `.workflow/tasks/<slug>/`，不进 Git 提交、不产生合并冲突），在全新干净上下文中独立开发、运行受影响门禁并提交代码到对应特性分支；临时日志或探索笔记统一放各自 worktree 内或 `.workflow/runtime/<slice>/`。
+   - **顺序验收与合入**：按顺序对每片执行 `workflow.py sync → check`，在同步后的完整 SHA 运行门禁并按 `z-verify` 独立验收（有缺陷时在该分支修复并复验），验证通过后勾选验收项并运行 `taskctl.py done <slug> <id>`。由 `z-git` 按 `main_policy` 执行本地合入或 PR 交付与清理（未完结的任务目录受清理保护，不会被中途误删）。只有该片进入主干后，下游才从主干领取它解锁的卡片。
    - **可选宿主派工**：宿主支持派工时，可将开发或独立验收分给不同执行者。宿主隔离 checkout 中产生的提交先纳入上述受管分支，再锁定实际验收 SHA。
 4. **阶段边界换窗决策**：
    - 阶段 1（澄清 + Spec）→ 阶段 2（拆切片）：保留同一连续会话（需要原始讨论作为一手信源）。
@@ -114,7 +114,7 @@ Spec 跟随 Git 存放于 `docs/specs/<slug>/spec.md`，是跨会话、隔离 wo
 5. **跨会话 Handoff 最小模板（换窗或长会话变噪时使用）**：
    - **当前目标**：一句话写清当前 Spec/切片目标与完成判定。
    - **已验证决策**：列出已拍板且不可回退的约束、边界与放弃的备选。
-   - **关键指针**：`docs/specs/<slug>/spec.md`、当前任务卡路径、当前分支/worktree 与最新 commit SHA。
+   - **关键指针**：`.workflow/tasks/<slug>/spec.md`、当前任务卡路径、当前分支/worktree 与最新 commit SHA。
    - **已运行证据与未验证项**：最近一次门禁命令/结果及尚未跑的检查。
    - **下一可执行动作**：新会话接手后立刻执行的第一条命令或任务。
 6. **流程内可选专项技能衔接（按各自启用/跳过标准自动触发）**：

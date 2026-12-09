@@ -284,6 +284,8 @@ class WorkflowInvariantsTests(unittest.TestCase):
             ".WORKFLOW",
             ".workflow/runtime",
             ".workflow/CACHE/sub",
+            ".workflow/tasks",
+            ".workflow/TASKS/sub",
             ".workflow/sym-escape",
         ]
         cfg_path = repo / ".agents" / "workflow.json"
@@ -1222,14 +1224,15 @@ class WorkflowInvariantsTests(unittest.TestCase):
         run_git(repo, "worktree", "remove", str(wt_empty))
         run_git(repo, "branch", "-D", "feat/zero-commits")
 
-        # 4. P1-1 cross-entry: workflow.py start -> taskctl.py claim -> done --check-all -> workflow.py finish
+        # 4. P1-1 cross-entry: workflow.py start -> taskctl.py claim/done (shared .workflow/tasks/) -> workflow.py finish
+        #    Verifies active tasks survive slice finish + misconfigured cleanup.always, completed tasks auto-clean, and tampered specs fail closed.
         subprocess.run(
             [sys.executable, "-B", str(taskctl), "--repo", str(repo), "init", "flow", "--title", "Flow"],
             check=True,
             capture_output=True,
             text=True,
         )
-        spec_p = repo / "docs" / "specs" / "flow" / "spec.md"
+        spec_p = repo / ".workflow" / "tasks" / "flow" / "spec.md"
         spec_p.write_text(
             "# Flow\n\n- **Slug:** flow\n- **Status:** ready\n- **Owner:** dev\n\n"
             "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Implementation Decisions\n\nD.\n\n"
@@ -1242,14 +1245,14 @@ class WorkflowInvariantsTests(unittest.TestCase):
             capture_output=True,
             text=True,
         )
-        t1_p = repo / "docs" / "specs" / "flow" / "tasks" / "01-s1.md"
-        t1_p.write_text(
-            "# 01: S1\n\n- **ID:** 01\n- **Status:** ready\n- **Slice Type:** vertical\n- **Blocked by:** none\n\n"
-            "## What to Build\n\nBuild S1.\n\n## Acceptance Criteria\n\n- [ ] Done.\n",
-            encoding="utf-8",
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(repo), "add-task", "flow", "s2", "--title", "S2", "--blocked-by", "01"],
+            check=True,
+            capture_output=True,
+            text=True,
         )
-        run_git(repo, "add", "docs/specs/flow")
-        run_git(repo, "commit", "-m", "docs: add flow spec", env={"ALLOW_MAIN_COMMIT": "1"})
+        # Task state stays untracked in .workflow/tasks/ (no Git commit needed)
+        self.assertEqual(run_git(repo, "status", "--short").stdout.strip(), "")
 
         _, st_flow = run_workflow(repo, "start", "feat/flow-01", "--mode", "worktree", "--no-fetch")
         assert st_flow is not None
@@ -1269,9 +1272,91 @@ class WorkflowInvariantsTests(unittest.TestCase):
         )
         run_git(wt_flow, "add", "-A")
         run_git(wt_flow, "commit", "-m", "feat: complete flow 01")
-        run_workflow(wt_flow, "finish")
+        _, fin_s1 = run_workflow(wt_flow, "finish")
+        assert fin_s1 is not None
         self.assertEqual((repo / "s1.txt").read_text(encoding="utf-8"), "implemented\n")
-        self.assertIn("- **Status:** done", (repo / "docs" / "specs" / "flow" / "tasks" / "01-s1.md").read_text(encoding="utf-8"))
+        # Spec is still in-progress (02 not done) -> finish must preserve .workflow/tasks/flow/!
+        self.assertTrue(spec_p.is_file())
+        self.assertEqual(fin_s1["cleanup"]["tasks_cleaned"], [])
+        self.assertIn("- **Status:** done", (repo / ".workflow" / "tasks" / "flow" / "tasks" / "01-s1.md").read_text(encoding="utf-8"))
+
+        # Even if cleanup.always misconfigures .workflow/tasks or .workflow/*, active spec survives!
+        cfg_p = repo / ".agents" / "workflow.json"
+        orig_cfg_raw = cfg_p.read_text(encoding="utf-8")
+        bad_cfg = json.loads(orig_cfg_raw)
+        bad_cfg["cleanup"]["always"].extend([".workflow/tasks", ".workflow/tasks/*", ".workflow/*"])
+        cfg_p.write_text(json.dumps(bad_cfg, indent=2) + "\n", encoding="utf-8")
+        run_git(repo, "add", ".agents/workflow.json")
+        run_git(repo, "commit", "-m", "test: add wild always targets", env={"ALLOW_MAIN_COMMIT": "1"})
+        run_workflow(repo, "cleanup")
+        self.assertTrue(spec_p.is_file())
+        self.assertTrue((repo / ".workflow" / "tasks" / "flow" / "tasks" / "02-s2.md").is_file())
+        cfg_p.write_text(orig_cfg_raw, encoding="utf-8")
+        run_git(repo, "add", ".agents/workflow.json")
+        run_git(repo, "commit", "-m", "test: restore workflow.json", env={"ALLOW_MAIN_COMMIT": "1"})
+
+        # Create a tampered "completed" spec (01 still ready) -> must NOT be auto-cleaned (fail-closed)
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(repo), "init", "tampered", "--title", "Tampered"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        tamp_spec = repo / ".workflow" / "tasks" / "tampered" / "spec.md"
+        tamp_spec.write_text(
+            "# Tampered\n\n- **Slug:** tampered\n- **Status:** ready\n\n"
+            "## Problem Statement\n\nP.\n\n## Solution\n\nS.\n\n## Implementation Decisions\n\nD.\n\n"
+            "## Invariants & Test Seams\n\nI.\n\n## Acceptance Criteria\n\n- [x] Ok.\n\n## Out of Scope\n\nNone.\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(repo), "add-task", "tampered", "t1", "--title", "T1"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        tamp_spec.write_text(tamp_spec.read_text(encoding="utf-8").replace("- **Status:** ready", "- **Status:** completed"), encoding="utf-8")
+
+        # Complete slice 02 + complete-spec flow -> finish auto-cleans 'flow' while keeping 'tampered' with warning
+        _, st_flow2 = run_workflow(repo, "start", "feat/flow-02", "--mode", "worktree", "--no-fetch")
+        assert st_flow2 is not None
+        wt_flow2 = Path(st_flow2["workspace"])
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(wt_flow2), "claim", "flow", "02"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (wt_flow2 / "s2.txt").write_text("slice2\n", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(wt_flow2), "done", "flow", "02", "--check-all"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [sys.executable, "-B", str(taskctl), "--repo", str(wt_flow2), "complete-spec", "flow", "--check-all"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        run_git(wt_flow2, "add", "-A")
+        run_git(wt_flow2, "commit", "-m", "feat: complete flow 02")
+
+        # Dry-run finish previews cleaning 'flow' without deleting it
+        _, fin_s2_dry = run_workflow(wt_flow2, "finish", "--dry-run")
+        assert fin_s2_dry is not None
+        self.assertEqual([t["slug"] for t in fin_s2_dry["cleanup"]["tasks_cleaned"]], ["flow"])
+        self.assertTrue(spec_p.is_file())
+
+        # Real finish removes completed 'flow' and preserves tampered 'tampered' with warning
+        _, fin_s2 = run_workflow(wt_flow2, "finish")
+        assert fin_s2 is not None
+        self.assertEqual((repo / "s2.txt").read_text(encoding="utf-8"), "slice2\n")
+        self.assertEqual([t["slug"] for t in fin_s2["cleanup"]["tasks_cleaned"]], ["flow"])
+        self.assertFalse((repo / ".workflow" / "tasks" / "flow").exists())
+        self.assertTrue(tamp_spec.is_file())
+        self.assertTrue(any("tampered" in w for w in fin_s2["cleanup"]["warnings"]))
 
 
 if __name__ == "__main__":

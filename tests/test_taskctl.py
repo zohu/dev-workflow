@@ -46,7 +46,7 @@ def fill_valid_spec(spec_file: Path, slug: str) -> None:
         "## Problem Statement\n\n"
         "Users need deterministic task tracking without leaving the repo.\n\n"
         "## Solution\n\n"
-        "Store specs and sliced task cards under docs/specs/<slug>/ with a CLI state machine.\n\n"
+        "Store specs and sliced task cards under .workflow/tasks/<slug>/ with a CLI state machine.\n\n"
         "## Implementation Decisions\n\n"
         "- One markdown file per task card with explicit Blocked by edges.\n\n"
         "## Invariants & Test Seams\n\n"
@@ -210,7 +210,7 @@ class TaskCtlTests(unittest.TestCase):
 
     def test_dag_cycles_dangling_refs_duplicate_ids_and_downstream_guards(self) -> None:
         run_taskctl(self.repo, "init", "dag-guard")
-        spec_file = self.repo / "docs" / "specs" / "dag-guard" / "spec.md"
+        spec_file = self.repo / ".workflow" / "tasks" / "dag-guard" / "spec.md"
         fill_valid_spec(spec_file, "dag-guard")
         run_taskctl(self.repo, "ready-spec", "dag-guard")
         run_taskctl(self.repo, "add-task", "dag-guard", "a", "--title", "Task A")
@@ -243,7 +243,7 @@ class TaskCtlTests(unittest.TestCase):
         self.assertEqual(st_demoted["spec_status"], "in-progress")
 
         # Inject a 3-node cycle (01 blocked by 03 -> 01 -> 03 -> 02 -> 01)
-        t1 = self.repo / "docs" / "specs" / "dag-guard" / "tasks" / "01-a.md"
+        t1 = self.repo / ".workflow" / "tasks" / "dag-guard" / "tasks" / "01-a.md"
         t1_orig = t1.read_text(encoding="utf-8")
         t1.write_text(t1_orig.replace("**Blocked by:** none", "**Blocked by:** 03"), encoding="utf-8")
         proc_cyc, val_cyc = run_taskctl(self.repo, "validate", "dag-guard", check=False)
@@ -260,7 +260,7 @@ class TaskCtlTests(unittest.TestCase):
         t1.write_text(t1_orig, encoding="utf-8")
 
         # Inject duplicate task ID file 01-dup.md
-        dup_file = self.repo / "docs" / "specs" / "dag-guard" / "tasks" / "01-dup.md"
+        dup_file = self.repo / ".workflow" / "tasks" / "dag-guard" / "tasks" / "01-dup.md"
         dup_file.write_text(t1_orig, encoding="utf-8")
         proc_dup, val_dup = run_taskctl(self.repo, "validate", "dag-guard", check=False)
         self.assertNotEqual(proc_dup.returncode, 0)
@@ -273,23 +273,23 @@ class TaskCtlTests(unittest.TestCase):
             proc, _ = run_taskctl(self.repo, "init", bad_slug, check=False)
             self.assertNotEqual(proc.returncode, 0, f"slug {bad_slug!r} should be rejected")
 
-        # Symlinked docs/specs escaping repository is rejected
+        # Symlinked .workflow/tasks escaping repository is rejected
         outside = self.sandbox / "outside-specs"
         outside.mkdir()
-        (self.repo / "docs").mkdir()
-        (self.repo / "docs" / "specs").symlink_to(outside)
+        (self.repo / ".workflow").mkdir()
+        (self.repo / ".workflow" / "tasks").symlink_to(outside)
         proc_sym, _ = run_taskctl(self.repo, "init", "sym-escape", check=False)
         self.assertNotEqual(proc_sym.returncode, 0)
         self.assertIn("symlink", proc_sym.stderr.lower())
-        (self.repo / "docs" / "specs").unlink()
+        (self.repo / ".workflow" / "tasks").unlink()
 
         # CRLF preservation & fenced code block immunity
         run_taskctl(self.repo, "init", "crlf-fence")
-        spec_file = self.repo / "docs" / "specs" / "crlf-fence" / "spec.md"
+        spec_file = self.repo / ".workflow" / "tasks" / "crlf-fence" / "spec.md"
         fill_valid_spec(spec_file, "crlf-fence")
         run_taskctl(self.repo, "ready-spec", "crlf-fence")
         run_taskctl(self.repo, "add-task", "crlf-fence", "t1", "--title", "CRLF Task")
-        t1 = self.repo / "docs" / "specs" / "crlf-fence" / "tasks" / "01-t1.md"
+        t1 = self.repo / ".workflow" / "tasks" / "crlf-fence" / "tasks" / "01-t1.md"
         crlf_body = (
             "# 01: CRLF Task\r\n\r\n"
             "- **ID:** 01\r\n"
@@ -329,7 +329,7 @@ class TaskCtlTests(unittest.TestCase):
     def test_cross_file_atomicity_inline_comment_checkbox_state_guards_and_id_cap(self) -> None:
         # P2-2: Bold-label template placeholders rejected by ready-spec; draft blocks claim/done
         run_taskctl(self.repo, "init", "guards")
-        spec_file = self.repo / "docs" / "specs" / "guards" / "spec.md"
+        spec_file = self.repo / ".workflow" / "tasks" / "guards" / "spec.md"
         spec_with_bold_placeholders = (
             "# Spec: Guards\n\n"
             "- **Slug:** guards\n"
@@ -375,7 +375,7 @@ class TaskCtlTests(unittest.TestCase):
 
         # Promote spec to ready, then verify Status-line HTML comments (trailing & preceding multi-line -->) survive claim
         run_taskctl(self.repo, "ready-spec", "guards")
-        t1 = self.repo / "docs" / "specs" / "guards" / "tasks" / "01-first.md"
+        t1 = self.repo / ".workflow" / "tasks" / "guards" / "tasks" / "01-first.md"
         t1_trailing = (
             "# 01: First Slice\n\n"
             "- **ID:** 01\n"
@@ -432,7 +432,7 @@ class TaskCtlTests(unittest.TestCase):
 
         # Complete spec, then P1-3: read-only spec.md blocks reopen/block/add-task atomically with zero partial write
         run_taskctl(self.repo, "complete-spec", "guards", "--check-all")
-        tasks_dir = self.repo / "docs" / "specs" / "guards" / "tasks"
+        tasks_dir = self.repo / ".workflow" / "tasks" / "guards" / "tasks"
         t1_bytes_before = t1.read_bytes()
         files_before = sorted(p.name for p in tasks_dir.iterdir())
         spec_file.chmod(0o444)
@@ -492,7 +492,7 @@ class TaskCtlTests(unittest.TestCase):
     def test_ordered_checkboxes_draft_frontier_fenced_section_and_concurrent_lock(self) -> None:
         # 1. P2-1 & P2-2: draft spec has empty frontier (tasks in waiting_on_spec); fenced-code-only section is valid
         run_taskctl(self.repo, "init", "hardening", "--title", "Hardening Spec")
-        spec_file = self.repo / "docs" / "specs" / "hardening" / "spec.md"
+        spec_file = self.repo / ".workflow" / "tasks" / "hardening" / "spec.md"
         spec_file.write_text(
             "# Hardening Spec\n\n"
             "- **Slug:** hardening\n"
@@ -507,7 +507,7 @@ class TaskCtlTests(unittest.TestCase):
             encoding="utf-8",
         )
         run_taskctl(self.repo, "add-task", "hardening", "ordered-slice", "--title", "Ordered Slice")
-        t1 = self.repo / "docs" / "specs" / "hardening" / "tasks" / "01-ordered-slice.md"
+        t1 = self.repo / ".workflow" / "tasks" / "hardening" / "tasks" / "01-ordered-slice.md"
         t1.write_text(
             "# 01: Ordered Slice\n\n"
             "- **ID:** 01\n"
@@ -551,7 +551,7 @@ class TaskCtlTests(unittest.TestCase):
 
         # 3. P1-15: Concurrent add-task gets distinct sequential IDs; concurrent claim succeeds for exactly 1 process
         run_taskctl(self.repo, "init", "conc", "--title", "Concurrent Spec")
-        conc_spec = self.repo / "docs" / "specs" / "conc" / "spec.md"
+        conc_spec = self.repo / ".workflow" / "tasks" / "conc" / "spec.md"
         conc_spec.write_text(
             "# Concurrent Spec\n\n"
             "- **Slug:** conc\n"
@@ -607,7 +607,7 @@ class TaskCtlTests(unittest.TestCase):
 
         # 4. R1 P2-6: Section containing ONLY a 4-space indented code block passes ready-spec & validate --strict
         run_taskctl(self.repo, "init", "indented", "--title", "Indented Spec")
-        ind_spec = self.repo / "docs" / "specs" / "indented" / "spec.md"
+        ind_spec = self.repo / ".workflow" / "tasks" / "indented" / "spec.md"
         ind_spec.write_text(
             "# Indented Spec\n\n"
             "- **Slug:** indented\n"
@@ -632,9 +632,115 @@ class TaskCtlTests(unittest.TestCase):
             proc_lk, _ = run_taskctl(self.repo, "init", "locked-fail", "--title", "Should Fail", check=False)
             self.assertNotEqual(proc_lk.returncode, 0)
             self.assertIn("lock", proc_lk.stderr.lower())
-            self.assertFalse((self.repo / "docs" / "specs" / "locked-fail" / "spec.md").exists())
+            self.assertFalse((self.repo / ".workflow" / "tasks" / "locked-fail" / "spec.md").exists())
         finally:
             lock_file.chmod(0o600)
+
+    def test_shared_worktree_anchor_and_safe_clean_lifecycle(self) -> None:
+        # Prepare a real git repo with .workflow/ ignored and a linked worktree
+        (self.repo / ".gitignore").write_text(".workflow/\n", encoding="utf-8")
+        (self.repo / "README.md").write_text("# Demo\n", encoding="utf-8")
+        run_git(self.repo, "add", ".gitignore", "README.md")
+        run_git(self.repo, "commit", "-m", "init")
+
+        wt_dir = self.repo / ".workflow" / "worktrees" / "slice-01"
+        wt_dir.parent.mkdir(parents=True, exist_ok=True)
+        run_git(self.repo, "worktree", "add", "-b", "feat/slice-01", str(wt_dir), "main")
+
+        # 1. init from main puts spec under main/.workflow/tasks/ (untracked by Git)
+        _, init_res = run_taskctl(self.repo, "init", "wt-shared", "--title", "Shared Task")
+        assert init_res is not None
+        self.assertEqual(init_res["spec_file"], ".workflow/tasks/wt-shared/spec.md")
+        self.assertEqual(run_git(self.repo, "status", "--short").stdout.strip(), "")
+
+        spec_main = self.repo / ".workflow" / "tasks" / "wt-shared" / "spec.md"
+        fill_valid_spec(spec_main, "wt-shared")
+        run_taskctl(self.repo, "ready-spec", "wt-shared")
+        run_taskctl(self.repo, "add-task", "wt-shared", "s1", "--title", "Slice 1")
+
+        # 2. claim & done executed from linked worktree mutate main's shared .workflow/tasks/ (zero duplicate inside worktree)
+        run_taskctl(wt_dir, "claim", "wt-shared", "01")
+        self.assertFalse((wt_dir / ".workflow" / "tasks").exists())
+        self.assertIn("- **Status:** in-progress", (self.repo / ".workflow" / "tasks" / "wt-shared" / "tasks" / "01-s1.md").read_text(encoding="utf-8"))
+        run_taskctl(wt_dir, "done", "wt-shared", "01", "--check-all")
+        self.assertIn("- **Status:** done", (self.repo / ".workflow" / "tasks" / "wt-shared" / "tasks" / "01-s1.md").read_text(encoding="utf-8"))
+
+        # Create a second active spec that must stay protected during clean --all
+        run_taskctl(self.repo, "init", "still-active", "--title", "Still Active")
+        fill_valid_spec(self.repo / ".workflow" / "tasks" / "still-active" / "spec.md", "still-active")
+        run_taskctl(self.repo, "ready-spec", "still-active")
+        run_taskctl(self.repo, "add-task", "still-active", "a1", "--title", "Active 1")
+        run_taskctl(self.repo, "claim", "still-active", "01")
+
+        # 3. clean guards: refuse incomplete without --force, refuse --all --force, refuse missing args
+        p_no_arg, _ = run_taskctl(self.repo, "clean", check=False)
+        self.assertNotEqual(p_no_arg.returncode, 0)
+        p_both, _ = run_taskctl(self.repo, "clean", "still-active", "--all", check=False)
+        self.assertNotEqual(p_both.returncode, 0)
+        p_all_force, _ = run_taskctl(self.repo, "clean", "--all", "--force", check=False)
+        self.assertNotEqual(p_all_force.returncode, 0)
+        p_active, _ = run_taskctl(self.repo, "clean", "still-active", check=False)
+        self.assertNotEqual(p_active.returncode, 0)
+        self.assertTrue((self.repo / ".workflow" / "tasks" / "still-active" / "spec.md").is_file())
+
+        # Complete wt-shared, then dry-run clean --all previews only wt-shared with zero deletion
+        run_taskctl(wt_dir, "complete-spec", "wt-shared", "--check-all")
+        _, dry_all = run_taskctl(self.repo, "clean", "--all", "--dry-run")
+        assert dry_all is not None
+        self.assertEqual([c["slug"] for c in dry_all["cleaned"]], ["wt-shared"])
+        self.assertEqual([s["slug"] for s in dry_all["skipped"]], ["still-active"])
+        self.assertTrue(spec_main.is_file())
+
+        # Real clean --all removes wt-shared and keeps still-active untouched
+        _, real_all = run_taskctl(wt_dir, "clean", "--all")
+        assert real_all is not None
+        self.assertEqual([c["slug"] for c in real_all["cleaned"]], ["wt-shared"])
+        self.assertFalse((self.repo / ".workflow" / "tasks" / "wt-shared").exists())
+        self.assertTrue((self.repo / ".workflow" / "tasks" / "still-active" / "spec.md").is_file())
+
+        # Single-slug --force cleans an incomplete spec when explicitly asked
+        _, force_one = run_taskctl(self.repo, "clean", "still-active", "--force")
+        assert force_one is not None
+        self.assertEqual([c["slug"] for c in force_one["cleaned"]], ["still-active"])
+        self.assertFalse((self.repo / ".workflow" / "tasks" / "still-active").exists())
+
+        # 4. Adversarial fail-closed clean checks: .env, tracked file, nested git repo, escaping symlink (zero partial delete)
+        outside_file = self.sandbox / "outside-secret.txt"
+        outside_file.write_text("secret\n", encoding="utf-8")
+        for case_slug, poison_fn in (
+            ("poison-env", lambda d: (d / ".env").write_text("KEY=1\n", encoding="utf-8")),
+            ("poison-sym", lambda d: (d / "escape.link").symlink_to(outside_file)),
+            ("poison-git", lambda d: (d / "nested").mkdir() or run_git(d / "nested", "init", "-q")),
+        ):
+            run_taskctl(self.repo, "init", case_slug, "--title", case_slug)
+            sp = self.repo / ".workflow" / "tasks" / case_slug / "spec.md"
+            fill_valid_spec(sp, case_slug)
+            run_taskctl(self.repo, "ready-spec", case_slug)
+            run_taskctl(self.repo, "add-task", case_slug, "t1", "--title", "T1")
+            run_taskctl(self.repo, "done", case_slug, "01", "--check-all")
+            run_taskctl(self.repo, "complete-spec", case_slug, "--check-all")
+            poison_fn(self.repo / ".workflow" / "tasks" / case_slug)
+            p_bad, _ = run_taskctl(self.repo, "clean", case_slug, check=False)
+            self.assertNotEqual(p_bad.returncode, 0, f"{case_slug} must fail closed")
+            self.assertTrue(sp.is_file(), f"{case_slug} suffered partial deletion")
+
+        # Git-tracked file inside completed spec directory must also fail closed with zero partial deletion
+        run_taskctl(self.repo, "init", "poison-tracked", "--title", "Tracked")
+        sp_tr = self.repo / ".workflow" / "tasks" / "poison-tracked" / "spec.md"
+        fill_valid_spec(sp_tr, "poison-tracked")
+        run_taskctl(self.repo, "ready-spec", "poison-tracked")
+        run_taskctl(self.repo, "add-task", "poison-tracked", "t1", "--title", "T1")
+        run_taskctl(self.repo, "done", "poison-tracked", "01", "--check-all")
+        run_taskctl(self.repo, "complete-spec", "poison-tracked", "--check-all")
+        tr_file = self.repo / ".workflow" / "tasks" / "poison-tracked" / "tracked.txt"
+        tr_file.write_text("keep\n", encoding="utf-8")
+        run_git(self.repo, "add", "-f", str(tr_file.relative_to(self.repo)))
+        p_tr, _ = run_taskctl(self.repo, "clean", "poison-tracked", check=False)
+        self.assertNotEqual(p_tr.returncode, 0)
+        self.assertTrue(sp_tr.is_file())
+        self.assertTrue(tr_file.is_file())
+        run_git(self.repo, "rm", "--cached", "-f", str(tr_file.relative_to(self.repo)))
+        run_git(self.repo, "worktree", "remove", "--force", str(wt_dir))
 
 
 if __name__ == "__main__":

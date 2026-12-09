@@ -1,6 +1,6 @@
 ---
 name: z-task
-description: 需要用仓库里的规格、依赖或进度来推进任务时自动启用：已约定分阶段交付、跨会话续做或交接；至少两个可分别验收的交付结果需要协调；或关键业务取舍会改变多处验收。单会话可直接验收的单一目标默认跳过。也可显式调用 /z-task。
+description: 需要把规格、依赖或进度落盘到工作流任务态（.workflow/tasks/）来推进任务时自动启用：已约定分阶段交付、跨会话续做或交接；至少两个可分别验收的交付结果需要协调；或关键业务取舍会改变多处验收。单会话可直接验收的单一目标默认跳过。也可显式调用 /z-task。
 ---
 
 本技能为**自包含多阶段任务工作流**（不依赖任何外部全局技能），按需加载详细模板与切片细则：[`references/spec-and-slices.md`](references/spec-and-slices.md)。所有确定性骨架、校验与 DAG 状态操作统一通过 `python3 -B <skill_dir>/scripts/taskctl.py` 执行。
@@ -21,7 +21,7 @@ description: 需要用仓库里的规格、依赖或进度来推进任务时自�
 2. **结构化追问消歧义**（需求未清时）：逐分支追问业务目标、边界、异常路径与不可逆取舍，能从代码查明的事实自行查明、不问用户；关键术语或架构取舍落定时，按需懒创建/更新 `docs/GLOSSARY.md` 或 `docs/adr/NNNN-<slug>.md`。
 3. **验证高不确定性设计**（可选）：状态模型或交互难以纸上拍板时，在 `.workflow/runtime/` 或独立原型分支做最小一次性验证，将验证出的状态机/Schema 决策提炼进 Spec。
 4. **生成并锁定 Spec**：
-   - 运行 `python3 -B <skill_dir>/scripts/taskctl.py init <slug> --title "<标题>"` 创建 `docs/specs/<slug>/spec.md` 与 `tasks/`。
+   - 运行 `python3 -B <skill_dir>/scripts/taskctl.py init <slug> --title "<标题>"` 在主仓 `.workflow/tasks/<slug>/` 创建 `spec.md` 与 `tasks/`（不进 Git、跨 worktree 共享；`docs/` 只存永久设计/实现/运维文档）。
    - 按 [`references/spec-and-slices.md`](references/spec-and-slices.md) 写清问题、方案、行为决策（不写易过时文件路径和实现片段）、高危不变量（命中高危域衔接 `z-inv`）、最高测试接缝、验收标准（衔接 `docs/agents/verify.md`）与 `Out of Scope`。
    - 运行 `taskctl.py ready-spec <slug>` 机检必填章节与验收项，经用户确认后锁定。
 
@@ -29,15 +29,15 @@ description: 需要用仓库里的规格、依赖或进度来推进任务时自�
 
 1. 按 **Tracer Bullet 垂直切片** 拆任务（每卡切穿端到端最小可验证行为、单会话可完；大范围机械重构例外采用 **Expand–Contract** 三阶段）。
 2. 先以编号清单向用户展示每张卡的标题、`Blocked by` 与端到端交付行为，确认粒度与依赖边无误后再落盘。
-3. 逐卡运行 `taskctl.py add-task <slug> <slice-slug> --title "..." [--blocked-by 01,02] [--slice-type vertical]` 写入 `docs/specs/<slug>/tasks/NN-<slice>.md`，并运行 `taskctl.py validate <slug> --strict` 确认无环依赖、无悬空引用。
+3. 逐卡运行 `taskctl.py add-task <slug> <slice-slug> --title "..." [--blocked-by 01,02] [--slice-type vertical]` 写入 `.workflow/tasks/<slug>/tasks/NN-<slice>.md`，并运行 `taskctl.py validate <slug> --strict` 确认无环依赖、无悬空引用。
 
 ## 阶段 3 · 按 Frontier 执行、验收与收口
 
 1. 运行 `python3 -B <skill_dir>/scripts/taskctl.py frontier <slug> --json` 获取当前无阻塞可执行前沿。
 2. **执行分发**：
-   - **串行 / 单切片**：在 `z-git` 特性分支内 `claim`、开发、自测，勾选已验证的任务卡验收项并 `done`、提交。随后 `sync → check`，按 `z-verify` 对最终候选独立验收，再按项目策略交付。
-   - **多切片并行**：保持主干干净，对写入互斥的就绪切片分别建立项目内 worktree，按同一顺序逐片同步、复验与合入。使用宿主派工时按[并行协议](references/spec-and-slices.md)交回提交与证据。
-3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可在干净会话中直接读 `spec.md` + 对应任务卡启动，避免长会话中途过早压缩。
-4. 全部任务卡 `done` 且总验收通过后，运行 `taskctl.py complete-spec <slug>` 完结 Spec 并提交收口。
+   - **串行 / 单切片**：在 `z-git` 特性分支内通过 `taskctl.py claim` 认领（自动更新共享 `.workflow/tasks/<slug>/`，不进 Git 提交）、开发、自测与提交代码，按 `z-verify` 对最终候选独立验收，勾选已验证任务卡验收项并 `done`，再按项目策略交付。
+   - **多切片并行**：保持主干干净，对写入互斥的就绪切片分别建立项目内 worktree，各切片直接通过 `taskctl.py` 共享读写主仓 `.workflow/tasks/<slug>/`（进程锁串行，无 Git 冲突），按同一顺序逐片同步、复验与合入。使用宿主派工时按[并行协议](references/spec-and-slices.md)交回提交与证据。
+3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可在干净会话中直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡启动，避免长会话中途过早压缩。
+4. 全部任务卡 `done` 且总验收通过后，若本次产出了长期有效的设计/实现/运维结论则沉淀进 `docs/`（或 `docs/adr/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
 
-**完成标准**：`spec.md` 与 `tasks/` 跟随 Git 落盘、`taskctl.py validate <slug> --strict` 绿灯、所有切片均经真实门禁与验收并标 `done`、Spec 状态收敛为 `completed`。
+**完成标准**：临时任务态仅存于 `.workflow/tasks/<slug>/`（未污染 `docs/` 与 Git）、`taskctl.py validate <slug> --strict` 绿灯、所有切片均经真实门禁与验收并标 `done`、有长期价值的结论已沉淀进 `docs/`、Spec 已完结并可自动清理。

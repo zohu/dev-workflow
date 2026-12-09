@@ -55,6 +55,7 @@ class BootstrapAndHooksTests(unittest.TestCase):
         self.assertIn("失败固化为门禁：", agents_text)
         self.assertIn(".workflow/", (repo / ".gitignore").read_text(encoding="utf-8"))
         self.assertTrue((repo / ".workflow" / "runtime").is_dir())
+        self.assertTrue((repo / ".workflow" / "tasks").is_dir())
         self.assertTrue((repo / ".workflow" / "cache").is_dir())
         self.assertTrue((repo / ".workflow" / "worktrees").is_dir())
         self.assertTrue((repo / "docs" / "README.md").is_file())
@@ -219,6 +220,8 @@ class BootstrapAndHooksTests(unittest.TestCase):
             ".workflow/runtime",
             ".workflow/RUNTIME/sub",
             ".workflow/cache",
+            ".workflow/tasks",
+            ".workflow/TASKS/sub",
             ".workflow/sym-wt",
         ]
         for bad in bad_values:
@@ -1043,6 +1046,7 @@ class BootstrapAndHooksTests(unittest.TestCase):
             '{"default_branch": "bad branch", "main_policy": "pr"}\n',
             '{"default_branch": "main", "main_policy": "pr", "cleanup": {"cache": {"targets": 123}}}\n',
             '{"default_branch": "main", "main_policy": "pr", "worktree_root": ".workflow/cache"}\n',
+            '{"default_branch": "main", "main_policy": "pr", "worktree_root": ".workflow/tasks"}\n',
             '{"default_branch": "main", "main_policy": null}\n',
             '{"default_branch": "main", "cleanup": {"always": null}}\n',
             '{"default_branch": "main", "cleanup": {"cache": {"threshold_mb": 1e999}}}\n',
@@ -1057,7 +1061,7 @@ class BootstrapAndHooksTests(unittest.TestCase):
             self.assertNotEqual(p_bs.returncode, 0, f"bootstrap accepted payload #{idx}: {raw_bad}")
             self.assertNotIn("TypeError", p_bs.stderr)
             # Hooks must ALSO fail closed on invalid ref / numeric targets / reserved worktree_root even from feature branch!
-            if idx in (0, 1, 2):
+            if idx in (0, 1, 2, 3):
                 (repo_r1 / f"h{idx}.txt").write_text("x\n", encoding="utf-8")
                 run_git(repo_r1, "add", f"h{idx}.txt")
                 p_hk_c = run_git(repo_r1, "commit", "-m", "bad cfg", check=False)
@@ -1066,14 +1070,18 @@ class BootstrapAndHooksTests(unittest.TestCase):
                 self.assertNotEqual(p_hk_p.returncode, 0, f"pre-push accepted payload #{idx}")
         (repo_r1 / ".agents" / "workflow.json").write_text(orig_cfg_text, encoding="utf-8")
 
-        # 9. R1 P1-2: Unmodified baseline f94032ed hooks upgrade cleanly WITHOUT --force-hooks
+        # 9. R1 P1-2: Unmodified previous official hooks upgrade cleanly WITHOUT --force-hooks
         from helpers import REPO_ROOT as DEV_REPO_ROOT
 
         repo_upg, _, _ = init_bootstrapped_repo(self.sandbox, name="hook-upgrade-prev", main_policy="local")
         for hname in ("pre-commit", "pre-push", "post-merge"):
             old_blob = run_git(
-                DEV_REPO_ROOT, "show", f"f94032ed:skills/project-bootstrap/templates/hooks/{hname}", check=False
+                DEV_REPO_ROOT, "show", f"ab4b9de:skills/z-init/templates/hooks/{hname}", check=False
             )
+            if old_blob.returncode != 0:
+                old_blob = run_git(
+                    DEV_REPO_ROOT, "show", f"f94032ed:skills/project-bootstrap/templates/hooks/{hname}", check=False
+                )
             if old_blob.returncode == 0:
                 (repo_upg / ".githooks" / hname).write_text(old_blob.stdout, encoding="utf-8")
                 (repo_upg / ".githooks" / hname).chmod(0o755)

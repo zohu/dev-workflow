@@ -8,6 +8,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import contextlib
 import datetime
 import fnmatch
 import importlib
@@ -17,9 +18,10 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 MAX_MISE_TASK_LINES = 2
 ROOT_DEPLOY_EXACT_NAMES = {
@@ -68,7 +70,8 @@ WORKFLOW_DIR_NAME = ".workflow"
 DEFAULT_WORKTREE_ROOT = ".workflow/worktrees"
 DEFAULT_RUNTIME_DIR = ".workflow/runtime"
 DEFAULT_CACHE_DIR = ".workflow/cache"
-PRESERVED_EMPTY_DIRS = {DEFAULT_RUNTIME_DIR, DEFAULT_CACHE_DIR}
+DEFAULT_TASKS_DIR = ".workflow/tasks"
+PRESERVED_EMPTY_DIRS = {DEFAULT_RUNTIME_DIR, DEFAULT_CACHE_DIR, DEFAULT_TASKS_DIR}
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "schema_version": 1,
@@ -98,9 +101,25 @@ VALID_CACHE_MODES = {"threshold", "always", "manual"}
 HARD_PROTECTED_NAMES = {".git", ".agents", ".githooks", "agents.md", "claude.md"}
 HARD_PROTECTED_GLOBS = (".env", ".env.*")
 HARD_PROTECTED_EXACT_PATHS = {WORKFLOW_DIR_NAME}
-HARD_PROTECTED_SUBTREES = {DEFAULT_WORKTREE_ROOT}
-RESERVED_WORKFLOW_SUBDIRS = {"runtime", "cache"}
+HARD_PROTECTED_SUBTREES = {DEFAULT_WORKTREE_ROOT, DEFAULT_TASKS_DIR}
+RESERVED_WORKFLOW_SUBDIRS = {"runtime", "cache", "tasks"}
 LARGE_FILE_WARN_BYTES = 5 * 1024 * 1024
+
+_TASK_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_TASK_FILE_RE = re.compile(r"^(\d{2,4})-([a-z0-9][a-z0-9-]{0,63})\.md$")
+_TASK_ID_RE = re.compile(r"^\d{1,4}$")
+_TASK_META_RE = re.compile(r"^(\s*[-*+]\s+\*\*([^*:]+?):\*\*)([ \t]*)(.*?)\s*$")
+_TASK_CHECKBOX_RE = re.compile(r"^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*)$")
+_TASK_VALID_SLICE_TYPES = {"vertical", "prefactor", "expand", "migrate", "contract", "research"}
+_TASK_REQUIRED_SPEC_SECTIONS = (
+    "Problem Statement",
+    "Solution",
+    "Implementation Decisions",
+    "Invariants & Test Seams",
+    "Acceptance Criteria",
+    "Out of Scope",
+)
+_TASK_REQUIRED_CARD_SECTIONS = ("What to Build", "Acceptance Criteria")
 
 
 class WorkflowError(RuntimeError):
@@ -373,7 +392,7 @@ def resolve_worktree_root(main_root: Path, raw_value: Any) -> Path:
         or rel_parts[1].lower() in RESERVED_WORKFLOW_SUBDIRS
     ):
         raise WorkflowError(
-            f"Invalid worktree_root {raw!r}: resolved path must stay under '{WORKFLOW_DIR_NAME}/' outside runtime/cache."
+            f"Invalid worktree_root {raw!r}: resolved path must stay under '{WORKFLOW_DIR_NAME}/' outside runtime/cache/tasks."
         )
     return resolved
 
@@ -1308,6 +1327,472 @@ def plan_deletable_files(
     return files_to_delete, dirs_to_check, skipped
 
 
+@contextlib.contextmanager
+def _task_spec_lock(repo_root: Path, slug: str) -> Iterator[None]:
+    """Acquire the same per-spec exclusive lock used by taskctl.py (fail closed)."""
+    proc = git_raw(repo_root, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+    if proc.returncode != 0:
+        raise WorkflowError(f"Cannot resolve git common dir for task lock '{slug}'.")
+    raw_common = os.fsdecode(proc.stdout.rstrip(b"\r\n"))
+    git_common = Path(raw_common).resolve(strict=False)
+    if not raw_common or not git_common.is_dir():
+        raise WorkflowError(f"Invalid git common dir for task lock '{slug}'.")
+    lock_path = git_common / f"dev-workflow-taskctl-{slug}.lock"
+
+    fcntl_mod = None
+    try:
+        fcntl_mod = importlib.import_module("fcntl")
+    except ImportError:
+        fcntl_mod = None
+
+    if fcntl_mod is not None:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError as exc:
+            raise WorkflowError(f"Failed to open task spec lock {lock_path}: {exc}") from exc
+        try:
+            try:
+                fcntl_mod.flock(fd, fcntl_mod.LOCK_EX)
+            except OSError as exc:
+                raise WorkflowError(f"Failed to acquire task spec lock {lock_path}: {exc}") from exc
+            try:
+                yield
+            finally:
+                fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
+        finally:
+            os.close(fd)
+        return
+
+    deadline = time.monotonic() + 30.0
+    fd = None
+    while True:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            break
+        except FileExistsError:
+            if time.monotonic() >= deadline:
+                raise WorkflowError(f"Timed out waiting for task spec lock: {lock_path}")
+            time.sleep(0.05)
+        except OSError as exc:
+            raise WorkflowError(f"Failed to acquire task spec lock {lock_path}: {exc}") from exc
+    try:
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+        try:
+            lock_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _parse_task_markdown(content: str) -> dict[str, Any]:
+    """Minimal strict parser aligned with taskctl.py (skips fenced/indented code blocks & HTML comments)."""
+    lines = content.replace("\r\n", "\n").splitlines()
+    active: list[tuple[int, str]] = []
+    code_lines: set[int] = set()
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    in_comment = False
+    in_indented = False
+    prev_blank = True
+
+    for idx, line in enumerate(lines):
+        if in_fence:
+            stripped = line.lstrip()
+            if re.match(r"^" + re.escape(fence_char) + r"{" + str(fence_len) + r",}\s*$", stripped):
+                in_fence = False
+                in_indented = False
+                prev_blank = False
+            elif line.strip():
+                code_lines.add(idx)
+            continue
+        if not in_comment:
+            if not line.strip():
+                prev_blank = True
+                continue
+            if (prev_blank or in_indented) and (line.startswith("    ") or line.startswith("\t")):
+                in_indented = True
+                prev_blank = False
+                code_lines.add(idx)
+                continue
+            in_indented = False
+            fm = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if fm:
+                in_fence = True
+                fence_char = fm.group(1)[0]
+                fence_len = len(fm.group(1))
+                prev_blank = False
+                continue
+            prev_blank = False
+        pos = 0
+        chunks: list[str] = []
+        while pos < len(line):
+            if in_comment:
+                end = line.find("-->", pos)
+                if end == -1:
+                    pos = len(line)
+                else:
+                    in_comment = False
+                    pos = end + 3
+            else:
+                start = line.find("<!--", pos)
+                if start == -1:
+                    chunks.append(line[pos:])
+                    pos = len(line)
+                else:
+                    chunks.append(line[pos:start])
+                    in_comment = True
+                    pos = start + 4
+        text = "".join(chunks)
+        if text.strip():
+            active.append((idx, text))
+
+    title = ""
+    meta: dict[str, str] = {}
+    dup_meta: list[str] = []
+    sections: dict[str, list[str]] = {}
+    section_ranges: list[tuple[int, str]] = []
+    cur_sec: str | None = None
+    for idx, text in active:
+        st = text.strip()
+        if not title and st.startswith("# ") and not st.startswith("## "):
+            title = st[2:].strip()
+            continue
+        if st.startswith("## "):
+            h = st[3:].strip()
+            cur_sec = h
+            section_ranges.append((idx, h))
+            sections.setdefault(h, [])
+            continue
+        if cur_sec is None:
+            m = _TASK_META_RE.match(text)
+            if m:
+                k = m.group(2).strip().lower()
+                if k in meta:
+                    dup_meta.append(k)
+                else:
+                    meta[k] = m.group(4).strip()
+        else:
+            sections[cur_sec].append(text)
+
+    sections_with_code: set[str] = set()
+    for r_idx, (start_line, heading) in enumerate(section_ranges):
+        end_line = section_ranges[r_idx + 1][0] if r_idx + 1 < len(section_ranges) else len(lines)
+        if any(start_line < fl < end_line for fl in code_lines):
+            sections_with_code.add(heading)
+
+    total_boxes = 0
+    unchecked = 0
+    for ln in sections.get("Acceptance Criteria", []):
+        cm = _TASK_CHECKBOX_RE.match(ln)
+        if cm:
+            total_boxes += 1
+            if cm.group(2).lower() != "x":
+                unchecked += 1
+
+    return {
+        "title": title,
+        "meta": meta,
+        "dup_meta": dup_meta,
+        "sections": sections,
+        "sections_with_code": sections_with_code,
+        "acceptance_total": total_boxes,
+        "acceptance_unchecked": unchecked,
+    }
+
+
+def _task_section_valid(doc: dict[str, Any], sec_name: str) -> bool:
+    if sec_name not in doc["sections"]:
+        return False
+    sec_lines = doc["sections"][sec_name]
+    has_real = False
+    for ln in sec_lines:
+        s = ln.strip()
+        if not s:
+            continue
+        cleaned = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?", "", s).strip()
+        after_lbl, n_sub = re.subn(r"^(?:\*\*[^*]+?\*\*|__[^_]+?__)\s*[：:]?\s*", "", cleaned, count=1)
+        val = after_lbl.strip()
+        if re.fullmatch(r"<[^<>]+>", val) or (n_sub > 0 and not val):
+            return False
+        if val:
+            has_real = True
+    if not has_real and not (sec_name != "Acceptance Criteria" and sec_name in doc["sections_with_code"]):
+        return False
+    return True
+
+
+def _verify_completed_task_spec(spec_dir: Path, slug: str) -> tuple[bool, str | None]:
+    """Return (is_strictly_completed, optional_warning). Active non-completed specs return (False, None)."""
+    spec_file = spec_dir / "spec.md"
+    if not spec_file.is_file() or spec_file.is_symlink():
+        return False, None
+    try:
+        spec_doc = _parse_task_markdown(spec_file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return False, None
+    status = spec_doc["meta"].get("status", "").lower()
+    if status != "completed":
+        return False, None
+
+    if spec_doc["dup_meta"] or not spec_doc["title"]:
+        return False, f"Skipped completed task '{slug}': invalid spec.md title or duplicate metadata."
+    slug_meta = spec_doc["meta"].get("slug", "")
+    if slug_meta and slug_meta != slug:
+        return False, f"Skipped completed task '{slug}': spec.md slug mismatch ({slug_meta!r})."
+    for sec in _TASK_REQUIRED_SPEC_SECTIONS:
+        if not _task_section_valid(spec_doc, sec):
+            return False, f"Skipped completed task '{slug}': spec.md section '## {sec}' incomplete."
+    if spec_doc["acceptance_total"] == 0 or spec_doc["acceptance_unchecked"] > 0:
+        return False, f"Skipped completed task '{slug}': spec.md has unchecked acceptance criteria."
+
+    tasks_dir = spec_dir / "tasks"
+    if not tasks_dir.is_dir() or tasks_dir.is_symlink():
+        return False, f"Skipped completed task '{slug}': missing tasks/ directory."
+
+    task_ids: set[str] = set()
+    blocked_map: dict[str, list[str]] = {}
+    for entry in sorted(tasks_dir.iterdir(), key=lambda p: p.name):
+        if entry.name.startswith("."):
+            continue
+        if entry.is_symlink() or not entry.is_file():
+            return False, f"Skipped completed task '{slug}': unexpected non-file entry under tasks/{entry.name}."
+        fm = _TASK_FILE_RE.fullmatch(entry.name)
+        if not fm:
+            return False, f"Skipped completed task '{slug}': invalid task filename '{entry.name}'."
+        tid_num = int(fm.group(1))
+        if tid_num <= 0:
+            return False, f"Skipped completed task '{slug}': invalid task ID in '{entry.name}'."
+        tid = f"{tid_num:02d}" if tid_num < 100 else str(tid_num)
+        if tid in task_ids:
+            return False, f"Skipped completed task '{slug}': duplicate task ID '{tid}'."
+        try:
+            t_doc = _parse_task_markdown(entry.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            return False, f"Skipped completed task '{slug}': unreadable task card '{entry.name}'."
+        t_meta = t_doc["meta"]
+        if t_doc["dup_meta"] or not t_doc["title"]:
+            return False, f"Skipped completed task '{slug}': invalid task card '{entry.name}'."
+        meta_id = t_meta.get("id", "").strip()
+        if not _TASK_ID_RE.fullmatch(meta_id) or int(meta_id) != tid_num:
+            return False, f"Skipped completed task '{slug}': task ID mismatch in '{entry.name}'."
+        if t_meta.get("status", "").lower() != "done":
+            return False, f"Skipped completed task '{slug}': task '{tid}' is not 'done'."
+        if t_meta.get("slice type", "").lower() not in _TASK_VALID_SLICE_TYPES:
+            return False, f"Skipped completed task '{slug}': invalid Slice Type in '{entry.name}'."
+        if "blocked by" not in t_meta:
+            return False, f"Skipped completed task '{slug}': missing Blocked by in '{entry.name}'."
+        raw_bb = t_meta["blocked by"].strip()
+        deps: list[str] = []
+        if raw_bb and raw_bb.lower() not in {"none", "n/a", "-", "无"}:
+            for part in re.split(r"[,\s]+", raw_bb):
+                tok = part.strip().lstrip("#")
+                if not tok:
+                    continue
+                if not _TASK_ID_RE.fullmatch(tok) or int(tok) <= 0:
+                    return False, f"Skipped completed task '{slug}': invalid Blocked by token in '{entry.name}'."
+                dn = int(tok)
+                deps.append(f"{dn:02d}" if dn < 100 else str(dn))
+        for sec in _TASK_REQUIRED_CARD_SECTIONS:
+            if not _task_section_valid(t_doc, sec):
+                return False, f"Skipped completed task '{slug}': task '{entry.name}' section '## {sec}' incomplete."
+        if t_doc["acceptance_total"] == 0 or t_doc["acceptance_unchecked"] > 0:
+            return False, f"Skipped completed task '{slug}': task '{entry.name}' has unchecked acceptance criteria."
+        task_ids.add(tid)
+        blocked_map[tid] = deps
+
+    if not task_ids:
+        return False, f"Skipped completed task '{slug}': 0 tasks under tasks/."
+
+    for tid, deps in blocked_map.items():
+        for dep in deps:
+            if dep == tid or dep not in task_ids:
+                return False, f"Skipped completed task '{slug}': invalid DAG dependency {tid} -> {dep}."
+
+    color: dict[str, int] = {tid: 0 for tid in task_ids}
+
+    def _has_cycle(u: str) -> bool:
+        color[u] = 1
+        for dep in blocked_map[u]:
+            if color[dep] == 1 or (color[dep] == 0 and _has_cycle(dep)):
+                return True
+        color[u] = 2
+        return False
+
+    for tid in sorted(task_ids):
+        if color[tid] == 0 and _has_cycle(tid):
+            return False, f"Skipped completed task '{slug}': dependency cycle detected."
+
+    return True, None
+
+
+def _clean_completed_task_specs(
+    repo_root: Path,
+    tracked: set[str],
+    protected_patterns: list[str],
+    *,
+    protected_exact: set[str],
+    protected_subtrees: set[str],
+    case_insensitive: bool,
+    dry_run: bool,
+) -> tuple[list[dict[str, Any]], int, list[str]]:
+    """Auto-clean strictly verified 'completed' task directories under .workflow/tasks/ (fail-closed)."""
+    real_root = repo_root.resolve()
+    tasks_root = real_root / DEFAULT_TASKS_DIR
+    cleaned: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    reclaimed = 0
+
+    if not tasks_root.exists():
+        return cleaned, reclaimed, warnings
+    if (
+        has_symlink_ancestor(real_root, tasks_root, include_self=True)
+        or not tasks_root.is_dir()
+        or is_git_repo_dir(tasks_root)
+    ):
+        return cleaned, reclaimed, warnings
+    resolved_tasks_root = tasks_root.resolve()
+    if resolved_tasks_root == real_root or not resolved_tasks_root.is_relative_to(real_root):
+        return cleaned, reclaimed, warnings
+    if resolved_tasks_root.relative_to(real_root).as_posix().lower() != DEFAULT_TASKS_DIR.lower():
+        return cleaned, reclaimed, warnings
+
+    task_subtrees = {s for s in protected_subtrees if s != DEFAULT_TASKS_DIR.lower()}
+    if is_protected_relpath(
+        DEFAULT_TASKS_DIR,
+        protected_patterns,
+        protected_exact=protected_exact,
+        protected_subtrees=task_subtrees,
+    ):
+        return cleaned, reclaimed, warnings
+
+    tracked_nfc = {norm_unicode_rel(p) for p in tracked}
+    tracked_low = {p.lower() for p in tracked_nfc} if case_insensitive else set()
+
+    def _is_tracked(rel_posix: str) -> bool:
+        nfc = norm_unicode_rel(rel_posix)
+        return rel_posix in tracked or nfc in tracked_nfc or (case_insensitive and nfc.lower() in tracked_low)
+
+    for entry in sorted(tasks_root.iterdir(), key=lambda p: p.name):
+        slug = entry.name
+        if slug.startswith(".") or entry.is_symlink() or not entry.is_dir():
+            continue
+        if not _TASK_SLUG_RE.fullmatch(slug):
+            continue
+        rel_spec = f"{DEFAULT_TASKS_DIR}/{slug}"
+        if is_protected_relpath(
+            rel_spec,
+            protected_patterns,
+            protected_exact=protected_exact,
+            protected_subtrees=task_subtrees,
+        ):
+            continue
+
+        lock_ctx = contextlib.nullcontext() if dry_run else _task_spec_lock(repo_root, slug)
+        try:
+            with lock_ctx:
+                ok_completed, warn_msg = _verify_completed_task_spec(entry, slug)
+                if warn_msg:
+                    warnings.append(warn_msg)
+                if not ok_completed:
+                    continue
+
+                real_spec = entry.resolve()
+                if not real_spec.is_relative_to(resolved_tasks_root):
+                    warnings.append(f"Skipped completed task '{slug}': resolved path escapes {DEFAULT_TASKS_DIR}.")
+                    continue
+
+                files_del: list[Path] = []
+                dirs_del: list[Path] = []
+                size = 0
+                unsafe_reason: str | None = None
+
+                def _walk_preflight(node: Path) -> None:
+                    nonlocal size, unsafe_reason
+                    if unsafe_reason is not None:
+                        return
+                    try:
+                        rel = node.relative_to(real_root).as_posix()
+                    except ValueError:
+                        unsafe_reason = f"path escapes repository ({node})"
+                        return
+                    if is_protected_relpath(
+                        rel,
+                        protected_patterns,
+                        protected_exact=protected_exact,
+                        protected_subtrees=task_subtrees,
+                    ):
+                        unsafe_reason = f"contains protected entry '{rel}'"
+                        return
+                    if node.is_symlink():
+                        if _is_tracked(rel):
+                            unsafe_reason = f"contains tracked symlink '{rel}'"
+                            return
+                        tgt = node.resolve(strict=False)
+                        if tgt == real_root or not tgt.is_relative_to(real_root):
+                            unsafe_reason = f"contains escaping symlink '{rel}'"
+                            return
+                        tgt_rel = tgt.relative_to(real_root).as_posix()
+                        if is_protected_relpath(
+                            tgt_rel,
+                            protected_patterns,
+                            protected_exact=protected_exact,
+                            protected_subtrees=task_subtrees,
+                        ) or has_nested_git_repo(real_root, tgt):
+                            unsafe_reason = f"contains symlink to protected path '{rel}'"
+                            return
+                        files_del.append(node)
+                        return
+                    if node.is_dir():
+                        if is_git_repo_dir(node) or _is_tracked(rel):
+                            unsafe_reason = f"contains nested Git repo or tracked dir '{rel}'"
+                            return
+                        res_d = node.resolve()
+                        if res_d != real_spec and not res_d.is_relative_to(real_spec):
+                            unsafe_reason = f"directory escapes spec root '{rel}'"
+                            return
+                        for child in sorted(node.iterdir(), key=lambda p: p.name):
+                            _walk_preflight(child)
+                            if unsafe_reason is not None:
+                                return
+                        dirs_del.append(node)
+                        return
+                    if node.is_file():
+                        res_f = node.resolve()
+                        if not res_f.is_relative_to(real_spec):
+                            unsafe_reason = f"file escapes spec root '{rel}'"
+                            return
+                        if _is_tracked(rel) or _is_tracked(res_f.relative_to(real_root).as_posix()):
+                            unsafe_reason = f"contains Git-tracked file '{rel}'"
+                            return
+                        size += path_size_bytes(node)
+                        files_del.append(node)
+                        return
+                    unsafe_reason = f"unsupported filesystem entry '{rel}'"
+
+                _walk_preflight(entry)
+                if unsafe_reason is not None:
+                    warnings.append(f"Skipped completed task '{slug}': {unsafe_reason}.")
+                    continue
+
+                if not dry_run:
+                    for f in files_del:
+                        f.unlink(missing_ok=True)
+                    for d in dirs_del:
+                        try:
+                            d.rmdir()
+                        except OSError:
+                            pass
+                cleaned.append({"slug": slug, "path": rel_spec, "bytes": size})
+                reclaimed += size
+        except WorkflowError as exc:
+            warnings.append(f"Skipped completed task '{slug}': {exc}")
+
+    return cleaned, reclaimed, warnings
+
+
 def execute_safe_cleanup(
     repo_root: Path,
     config: dict[str, Any],
@@ -1327,6 +1812,7 @@ def execute_safe_cleanup(
     report: dict[str, Any] = {
         "dry_run": dry_run,
         "always_cleaned": [],
+        "tasks_cleaned": [],
         "cache_cleaned": [],
         "cache_retained": [],
         "custom_commands_run": [],
@@ -1481,6 +1967,20 @@ def execute_safe_cleanup(
                     "reason": f"mode={cache_mode}, total={total_cache_mb:.1f}MB < threshold={threshold_mb:.0f}MB",
                 }
             )
+
+    # 2.5 Completed task specs under .workflow/tasks/ (active tasks remain hard-protected)
+    tasks_cleaned, tasks_reclaimed, tasks_warnings = _clean_completed_task_specs(
+        repo_root,
+        tracked,
+        protected_patterns,
+        protected_exact=protected_exact,
+        protected_subtrees=protected_subtrees,
+        case_insensitive=case_insensitive,
+        dry_run=dry_run,
+    )
+    report["tasks_cleaned"].extend(tasks_cleaned)
+    report["reclaimed_bytes"] += tasks_reclaimed
+    report["warnings"].extend(tasks_warnings)
 
     # 3. Custom commands (e.g. go clean -testcache)
     for cmd_str in cleanup_cfg.get("custom_commands", []):
@@ -3649,6 +4149,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "stale_merged_branches": stale,
             "reclaimable_preview": {
                 "always_cleaned": dry_cleanup["always_cleaned"],
+                "tasks_cleaned": dry_cleanup["tasks_cleaned"],
                 "cache_cleaned": dry_cleanup["cache_cleaned"],
                 "cache_retained": dry_cleanup["cache_retained"],
                 "reclaimable": format_bytes(dry_cleanup["reclaimed_bytes"]),

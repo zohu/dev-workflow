@@ -9,16 +9,18 @@ sys.dont_write_bytecode = True
 
 import argparse
 import contextlib
+import fnmatch
 import importlib
 import json
 import os
 import re
 import subprocess
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Iterator
 
-SPECS_REL_ROOT = "docs/specs"
+SPECS_REL_ROOT = ".workflow/tasks"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 TASK_FILE_RE = re.compile(r"^(\d{2,4})-([a-z0-9][a-z0-9-]{0,63})\.md$")
 TASK_ID_RE = re.compile(r"^\d{1,4}$")
@@ -26,6 +28,9 @@ TASK_ID_RE = re.compile(r"^\d{1,4}$")
 VALID_SPEC_STATUSES = {"draft", "ready", "in-progress", "completed"}
 VALID_TASK_STATUSES = {"ready", "in-progress", "blocked", "done"}
 VALID_SLICE_TYPES = {"vertical", "prefactor", "expand", "migrate", "contract", "research"}
+
+HARD_PROTECTED_NAMES = {".git", ".agents", ".githooks", "agents.md", "claude.md"}
+HARD_PROTECTED_GLOBS = (".env", ".env.*")
 
 REQUIRED_SPEC_SECTIONS = (
     "Problem Statement",
@@ -50,18 +55,51 @@ class TaskError(RuntimeError):
 
 
 def resolve_repo_root(start: Path) -> Path:
+    """Resolve the main worktree root for Git repos (so all worktrees share .workflow/tasks/), or start dir if non-Git."""
     resolved = start.expanduser().resolve()
     if not resolved.exists():
         raise TaskError(f"Repository path does not exist: {resolved}")
+    cwd = str(resolved if resolved.is_dir() else resolved.parent)
     proc = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
-        cwd=str(resolved if resolved.is_dir() else resolved.parent),
+        cwd=cwd,
         capture_output=True,
     )
     if proc.returncode == 0:
         top = os.fsdecode(proc.stdout.rstrip(b"\r\n"))
         if top:
-            return Path(top).resolve()
+            current_root = Path(top).resolve()
+            wt_proc = subprocess.run(
+                ["git", "worktree", "list", "--porcelain", "-z"],
+                cwd=str(current_root),
+                capture_output=True,
+            )
+            if wt_proc.returncode == 0:
+                tokens = [os.fsdecode(tok) for tok in wt_proc.stdout.split(b"\0")]
+            else:
+                wt_fb = subprocess.run(
+                    ["git", "worktree", "list", "--porcelain"],
+                    cwd=str(current_root),
+                    capture_output=True,
+                )
+                tokens = (
+                    [os.fsdecode(tok) for tok in wt_fb.stdout.splitlines()]
+                    if wt_fb.returncode == 0
+                    else []
+                )
+            first_wt: dict[str, Any] = {}
+            for tok in tokens:
+                if tok == "":
+                    if first_wt:
+                        break
+                    continue
+                if tok.startswith("worktree "):
+                    first_wt["path"] = tok[len("worktree ") :]
+                elif tok == "bare":
+                    first_wt["bare"] = True
+            if first_wt.get("path") and not first_wt.get("bare"):
+                return Path(first_wt["path"]).resolve()
+            return current_root
     if not resolved.is_dir():
         raise TaskError(f"Repository root must be a directory: {resolved}")
     return resolved
@@ -126,15 +164,11 @@ def _spec_lock(repo_root: Path, slug: str) -> Iterator[None]:
     if git_common is not None:
         lock_path = git_common / f"dev-workflow-taskctl-{slug}.lock"
     else:
-        wf_root = repo_root / ".workflow"
-        if wf_root.is_symlink():
-            raise TaskError(f"Refusing to create spec lock through symlinked .workflow directory: {wf_root}")
-        wf_locks = wf_root / "runtime" / "locks"
+        lock_path = assert_safe_repo_path(repo_root, f".workflow/runtime/locks/taskctl-{slug}.lock")
         try:
-            wf_locks.mkdir(parents=True, exist_ok=True)
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
-            raise TaskError(f"Failed to prepare spec lock directory {wf_locks}: {exc}") from exc
-        lock_path = wf_locks / f"taskctl-{slug}.lock"
+            raise TaskError(f"Failed to prepare spec lock directory {lock_path.parent}: {exc}") from exc
 
     fcntl_mod = None
     try:
@@ -1319,6 +1353,251 @@ def cmd_complete_spec(args: argparse.Namespace) -> int:
     return 0
 
 
+def _norm_nfc(value: str) -> str:
+    return unicodedata.normalize("NFC", value)
+
+
+def _is_git_repo_dir(path: Path) -> bool:
+    if path.is_symlink() or not path.is_dir():
+        return False
+    git_marker = path / ".git"
+    if git_marker.exists() or git_marker.is_symlink():
+        return True
+    head = path / "HEAD"
+    objects = path / "objects"
+    refs = path / "refs"
+    return (
+        head.is_file()
+        and not head.is_symlink()
+        and objects.is_dir()
+        and not objects.is_symlink()
+        and refs.is_dir()
+        and not refs.is_symlink()
+    )
+
+
+def _git_tracked_state(repo_root: Path) -> tuple[set[str], set[str], bool]:
+    """Return (tracked_nfc, tracked_low, case_insensitive); fail closed if repo is Git and git ls-files fails."""
+    if resolve_git_common_dir(repo_root) is None:
+        return set(), set(), False
+    ls = subprocess.run(
+        ["git", "-C", str(repo_root), "ls-files", "--stage", "-z"],
+        capture_output=True,
+    )
+    if ls.returncode != 0:
+        detail = os.fsdecode(ls.stderr or ls.stdout).strip()
+        raise TaskError(f"Refusing cleanup because git ls-files failed (fail-closed): {detail}")
+    head_ok = (
+        subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", "HEAD"],
+            capture_output=True,
+        ).returncode
+        == 0
+    )
+    tracked: set[str] = set()
+    for raw_item in (ls.stdout or b"").split(b"\0"):
+        if raw_item and b"\t" in raw_item:
+            _meta, raw_path = raw_item.split(b"\t", 1)
+            item = os.fsdecode(raw_path)
+            tracked.add(_norm_nfc(item))
+    if head_ok:
+        ht = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-tree", "-r", "-z", "HEAD"],
+            capture_output=True,
+        )
+        if ht.returncode != 0:
+            detail = os.fsdecode(ht.stderr or ht.stdout).strip()
+            raise TaskError(f"Refusing cleanup because git ls-tree HEAD failed (fail-closed): {detail}")
+        for raw_item in (ht.stdout or b"").split(b"\0"):
+            if raw_item and b"\t" in raw_item:
+                _meta, raw_path = raw_item.split(b"\t", 1)
+                item = os.fsdecode(raw_path)
+                tracked.add(_norm_nfc(item))
+    ci_proc = subprocess.run(
+        ["git", "-C", str(repo_root), "config", "--bool", "--get", "core.ignorecase"],
+        capture_output=True,
+        text=True,
+    )
+    ci = ci_proc.returncode == 0 and ci_proc.stdout.strip().lower() == "true"
+    if not ci and (repo_root / ".git").exists() and (repo_root / ".GIT").exists():
+        try:
+            ci = os.path.samefile(repo_root / ".git", repo_root / ".GIT")
+        except OSError:
+            ci = False
+    tracked_low = {p.lower() for p in tracked} if ci else set()
+    return tracked, tracked_low, ci
+
+
+def _is_hard_protected_name(name: str) -> bool:
+    low = _norm_nfc(name).lower()
+    if low in HARD_PROTECTED_NAMES:
+        return True
+    return any(fnmatch.fnmatch(low, pat) for pat in HARD_PROTECTED_GLOBS)
+
+
+def _safe_clean_spec_dir(
+    repo_root: Path,
+    slug: str,
+    *,
+    force: bool,
+    dry_run: bool,
+) -> dict[str, Any]:
+    spec_dir, _spec_file, _tasks_dir = _spec_paths(repo_root, slug)
+    rel_spec_dir = f"{SPECS_REL_ROOT}/{slug}"
+    if not spec_dir.exists():
+        raise TaskError(f"Spec directory does not exist: {rel_spec_dir}")
+    if spec_dir.is_symlink() or not spec_dir.is_dir():
+        raise TaskError(f"Expected regular directory at {rel_spec_dir}.")
+
+    if not force:
+        state = load_spec_and_tasks(repo_root, slug, strict=True)
+        if state["errors"]:
+            raise TaskError(
+                f"Refusing to clean '{slug}': spec/task validation failed ({'; '.join(state['errors'])})."
+            )
+        if state["spec_status"] != "completed":
+            raise TaskError(
+                f"Refusing to clean '{slug}': spec status is {state['spec_status']!r} "
+                "(complete the spec first or pass --force for this slug)."
+            )
+        if not state["task_order"] or any(state["tasks"][tid]["status"] != "done" for tid in state["task_order"]):
+            raise TaskError(f"Refusing to clean '{slug}': not all tasks are 'done'.")
+        if state["spec_acceptance_unchecked"]:
+            raise TaskError(f"Refusing to clean '{slug}': unchecked spec acceptance items remain.")
+
+    tracked_nfc, tracked_low, ci = _git_tracked_state(repo_root)
+    real_root = repo_root.resolve()
+    real_spec_dir = spec_dir.resolve()
+    if real_spec_dir == real_root or not real_spec_dir.is_relative_to(real_root):
+        raise TaskError(f"Refusing to clean path escaping repository: {rel_spec_dir}")
+
+    def _is_tracked(rel_posix: str) -> bool:
+        nfc = _norm_nfc(rel_posix)
+        return nfc in tracked_nfc or (ci and nfc.lower() in tracked_low)
+
+    files_to_delete: list[Path] = []
+    dirs_to_delete: list[Path] = []
+    total_bytes = 0
+
+    def _preflight(node: Path) -> None:
+        nonlocal total_bytes
+        if node.is_symlink():
+            rel = node.relative_to(real_root).as_posix()
+            if _is_hard_protected_name(node.name) or _is_tracked(rel):
+                raise TaskError(f"Refusing to clean protected or tracked entry: {rel}")
+            target = node.resolve(strict=False)
+            if target == real_root or not target.is_relative_to(real_root):
+                raise TaskError(f"Refusing to clean symlink escaping repository: {rel}")
+            files_to_delete.append(node)
+            return
+        if node.is_dir():
+            rel = node.relative_to(real_root).as_posix()
+            if _is_hard_protected_name(node.name) or _is_git_repo_dir(node) or _is_tracked(rel):
+                raise TaskError(f"Refusing to clean protected directory or nested Git repo: {rel}")
+            resolved = node.resolve()
+            if resolved != real_spec_dir and not resolved.is_relative_to(real_spec_dir):
+                raise TaskError(f"Refusing to traverse path escaping spec directory: {rel}")
+            for child in sorted(node.iterdir(), key=lambda p: p.name):
+                _preflight(child)
+            dirs_to_delete.append(node)
+            return
+        if node.is_file():
+            rel = node.relative_to(real_root).as_posix()
+            resolved = node.resolve()
+            if not resolved.is_relative_to(real_spec_dir):
+                raise TaskError(f"Refusing to clean file escaping spec directory: {rel}")
+            if _is_hard_protected_name(node.name) or _is_tracked(rel):
+                raise TaskError(f"Refusing to clean protected or Git-tracked file: {rel}")
+            try:
+                total_bytes += node.lstat().st_size
+            except OSError as exc:
+                raise TaskError(f"Cannot stat file before cleanup {rel}: {exc}") from exc
+            files_to_delete.append(node)
+            return
+        raise TaskError(f"Refusing to clean unsupported filesystem entry: {node}")
+
+    _preflight(spec_dir)
+
+    if not dry_run:
+        for d in dirs_to_delete:
+            if not os.access(d, os.W_OK | os.X_OK):
+                raise TaskError(f"Directory is not writable for cleanup: {d}")
+        if not os.access(spec_dir.parent, os.W_OK | os.X_OK):
+            raise TaskError(f"Parent directory is not writable for cleanup: {spec_dir.parent}")
+        try:
+            for f in files_to_delete:
+                f.unlink()
+            for d in dirs_to_delete:
+                d.rmdir()
+        except OSError as exc:
+            raise TaskError(f"Failed cleaning {rel_spec_dir}: {exc}") from exc
+
+    return {
+        "slug": slug,
+        "path": rel_spec_dir,
+        "bytes": total_bytes,
+        "files_removed": len(files_to_delete),
+    }
+
+
+def cmd_clean(args: argparse.Namespace) -> int:
+    if args.all and args.slug:
+        raise TaskError("Cannot specify both <slug> and --all.")
+    if not args.all and not args.slug:
+        raise TaskError("Provide either <slug> or --all.")
+    if args.all and args.force:
+        raise TaskError("Refusing --force with --all; clean an incomplete spec individually with '<slug> --force'.")
+
+    repo = resolve_repo_root(Path(args.repo))
+    cleaned: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    reclaimed = 0
+
+    if args.slug:
+        slug = validate_slug(args.slug, label="spec slug")
+        ctx = contextlib.nullcontext() if args.dry_run else _spec_lock(repo, slug)
+        with ctx:
+            item = _safe_clean_spec_dir(repo, slug, force=bool(args.force), dry_run=bool(args.dry_run))
+        cleaned.append(item)
+        reclaimed += item["bytes"]
+    else:
+        tasks_root = assert_safe_repo_path(repo, SPECS_REL_ROOT)
+        if tasks_root.exists():
+            if not tasks_root.is_dir():
+                raise TaskError(f"Expected directory at {SPECS_REL_ROOT}, found a non-directory.")
+            for entry in sorted(tasks_root.iterdir(), key=lambda p: p.name):
+                name = entry.name
+                if name.startswith("."):
+                    continue
+                if entry.is_symlink() or not entry.is_dir():
+                    skipped.append({"slug": name, "reason": "not a regular spec directory"})
+                    continue
+                if not SLUG_RE.fullmatch(name):
+                    skipped.append({"slug": name, "reason": "invalid spec slug directory name"})
+                    continue
+                ctx = contextlib.nullcontext() if args.dry_run else _spec_lock(repo, name)
+                try:
+                    with ctx:
+                        item = _safe_clean_spec_dir(repo, name, force=False, dry_run=bool(args.dry_run))
+                    cleaned.append(item)
+                    reclaimed += item["bytes"]
+                except TaskError as exc:
+                    skipped.append({"slug": name, "reason": str(exc)})
+
+    emit(
+        {
+            "ok": True,
+            "action": "clean",
+            "dry_run": bool(args.dry_run),
+            "cleaned": cleaned,
+            "skipped": skipped,
+            "reclaimed_bytes": reclaimed,
+        },
+        as_json=args.json,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--repo", default=argparse.SUPPRESS, help="Target Git repository path.")
@@ -1326,14 +1605,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     parser = argparse.ArgumentParser(
         prog="taskctl.py",
-        description="Deterministic Spec & Task-Graph (DAG) CLI for docs/specs/<slug>/.",
+        description="Deterministic Spec & Task-Graph (DAG) CLI for .workflow/tasks/<slug>/.",
     )
     parser.add_argument("--repo", default=".", help="Target Git repository path.")
     parser.add_argument("--json", action="store_true", default=False, help="Emit JSON output.")
 
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_init = sub.add_parser("init", parents=[common], help="Initialize docs/specs/<slug>/spec.md and tasks/.")
+    p_init = sub.add_parser("init", parents=[common], help="Initialize .workflow/tasks/<slug>/spec.md and tasks/.")
     p_init.add_argument("slug", help="Feature slug (lowercase alphanumeric + hyphens).")
     p_init.add_argument("--title", default=None, help="Human-readable spec title.")
     p_init.set_defaults(func=cmd_init)
@@ -1391,6 +1670,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_cs.add_argument("slug", help="Feature spec slug.")
     p_cs.add_argument("--check-all", action="store_true", help="Check all spec acceptance boxes before completing.")
     p_cs.set_defaults(func=cmd_complete_spec)
+
+    p_cln = sub.add_parser("clean", parents=[common], help="Safely remove completed task spec directories under .workflow/tasks/.")
+    p_cln.add_argument("slug", nargs="?", default=None, help="Specific feature spec slug to clean.")
+    p_cln.add_argument("--all", action="store_true", help="Clean all validated 'completed' specs under .workflow/tasks/.")
+    p_cln.add_argument("--force", action="store_true", help="Allow cleaning an incomplete single spec (forbidden with --all).")
+    p_cln.add_argument("--dry-run", action="store_true", help="Preview what would be cleaned without deleting anything.")
+    p_cln.set_defaults(func=cmd_clean)
 
     return parser
 

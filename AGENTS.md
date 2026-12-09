@@ -6,9 +6,9 @@
 
 - 工作流配置（`main_policy` / 清理白名单）：`.agents/workflow.json`
 - 工具链与项目脚本：`mise.toml`（单任务 ≤ 2 行，长脚本放 `scripts/`；部署资源放 `deploy/`）
-- 文档索引与任务规格：`docs/README.md`、`docs/rules/`、`docs/specs/`
+- 永久文档索引（设计/实现/运维）：`docs/README.md`、`docs/rules/`
 - 冷启动验证手册：`docs/agents/verify.md` · 高危域不变量：`docs/agents/invariants.md`
-- 本地易失运行态（临时产物/缓存/隔离 worktree）：`.workflow/`（不进 Git，禁止逃逸到技能目录或用户根目录）
+- 本地易失工作流目录（临时产物/任务过程态/缓存/隔离 worktree）：`.workflow/`（不进 Git，禁止逃逸到技能目录或用户根目录）
 
 ## 仓库约定
 

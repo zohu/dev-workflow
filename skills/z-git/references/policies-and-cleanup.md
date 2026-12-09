@@ -29,16 +29,17 @@
 | `main_policy` | `local` / `pr` | `local` 允许通过 `workflow.py finish` 本地合入 `main`；`pr` 禁止本地合入和直推 `main`，强制经 PR 合并后收尾 |
 | `merge_strategy` | `squash` / `rebase-ff` | 均保持 `main` 严格线性历史，无分叉气泡。默认 `squash`（1 迭代 = 1 提交） |
 | `workspace_mode` | `auto` / `branch` / `worktree` | `auto` 在主工作区干净时原地切分支，主工作区有未提交改动或已处于其他分支工作态时按需在项目内隔离 `worktree` |
-| `worktree_root` | `.workflow/` 内相对路径（默认 `.workflow/worktrees`） | 隔离 worktree 根目录，**硬禁止**逃逸到 `.workflow/` 外（拒 `~/`、绝对路径、`..`、符号链接、`.workflow/runtime`、`.workflow/cache` 及非 `.workflow/` 路径，且大小写不敏感校验） |
+| `worktree_root` | `.workflow/` 内相对路径（默认 `.workflow/worktrees`） | 隔离 worktree 根目录，**硬禁止**逃逸到 `.workflow/` 外（拒 `~/`、绝对路径、`..`、符号链接、`.workflow/runtime`、`.workflow/cache`、`.workflow/tasks` 及非 `.workflow/` 路径，且大小写不敏感校验） |
 | `cleanup.cache.mode` | `threshold` / `always` / `manual` | `threshold` 在重型缓存总占用达到 `threshold_mb` 时自动清理；`always` 每次合入必清；`manual` 仅显式 `--clean-cache` 时清 |
 
 ## 2. 目录边界（项目自包含，零外部逃逸）
 
-- `.workflow/`（整目录写入 `.gitignore`，不进 Git）：全项目唯一的易失运行态根目录：
+- `.workflow/`（整目录写入 `.gitignore`，不进 Git）：全项目唯一的本地易失工作流根目录：
   - `.workflow/runtime/`：临时日志、截图、测试夹具（每次 `finish` 与 `post-merge` 自动清空内容，保留空目录）
+  - `.workflow/tasks/`：多切片任务过程态（`<slug>/spec.md` 与 `tasks/`；未完结任务受硬保护，仅严格验通 `Status: completed` 后在 `finish`/`cleanup` 或 `taskctl.py clean` 中清理）
   - `.workflow/cache/`：本地工具/测试缓存（按 `cleanup.cache.mode` 或 `--clean-cache` 清空内容，保留空目录）
   - `.workflow/worktrees/`：项目内隔离工作树（受清理引擎硬保护，仅由 `workflow.py finish` 证明合入后移除）
-- `docs/`（跟随 Git）：项目全部持久文档与规范的根目录（`docs/README.md`、`docs/rules/`、`docs/agents/`、`docs/<领域>/<功能>.md`）。
+- `docs/`（跟随 Git）：项目永久文档根目录，仅存放设计书、实现说明、运维/验证手册与不可机检规范（`docs/README.md`、`docs/rules/`、`docs/agents/`、`docs/adr/`、`docs/<领域>/<功能>.md`），不放临时任务文档。
 - `mise.toml`（跟随 Git）：统一遵循标准 **TOML 1.0**（与 Python `tomllib` 及 3.9/3.10 回退解析器严格对齐，单任务 ≤ 2 行）。
 - 技能脚本统一以 `python3 -B` 运行且内置 `sys.dont_write_bytecode = True`，杜绝向技能目录写入 `__pycache__`。
 
@@ -61,8 +62,8 @@
 ## 5. 清理与删分支安全不变量
 
 1. **绝不删除未合入代码**：`squash` 合并后必须核验 `git diff <branch> <default_branch>` 为空；`rebase-ff` 必须核验祖先关系；`pr` 模式必须核验远端主干包含提交、`gh pr` 状态为 `MERGED` 或显式确认。
-2. **绝不删除受保护、工作树或已跟踪文件**：清理引擎与 `post-merge` 均采用 fail-closed 索引校验（`git ls-files` 失败即停删）、拒绝穿越符号链接父目录并对字面路径与真实规范路径同时做大小写不敏感核验；硬编码排除 `.git`、`.agents`、`.githooks`、`AGENTS.md`、`CLAUDE.md`、`.env`、`.env.*`、bare `.workflow`、`.workflow/worktrees`、任意已登记活动工作树与 `cleanup.protected`，并跳过全部已跟踪文件。
-3. **绝不越界删除或回收外部工作树**：`worktree_root` 必须严格位于 `<repo>/.workflow/` 内（且不与 `runtime`/`cache` 重叠）；`workflow.py finish` 在任何合并或清理前先校验待回收 worktree 属于项目内受管 `worktree_root`，拒绝触碰遗留的外部工作树。
+2. **绝不删除受保护、工作树、未完结任务或已跟踪文件**：清理引擎与 `post-merge` 均采用 fail-closed 索引校验（`git ls-files` 失败即停删）、拒绝穿越符号链接父目录并对字面路径与真实规范路径同时做大小写不敏感核验；硬编码排除 `.git`、`.agents`、`.githooks`、`AGENTS.md`、`CLAUDE.md`、`.env`、`.env.*`、bare `.workflow`、`.workflow/worktrees`、未完结 `.workflow/tasks`、任意已登记活动工作树与 `cleanup.protected`，并跳过全部已跟踪文件。
+3. **绝不越界删除或回收外部工作树**：`worktree_root` 必须严格位于 `<repo>/.workflow/` 内（且不与 `runtime`/`cache`/`tasks` 重叠）；`workflow.py finish` 在任何合并或清理前先校验待回收 worktree 属于项目内受管 `worktree_root`，拒绝触碰遗留的外部工作树。
 4. **worktree 优先回收**：删除已合入的隔离 worktree 时，其内部的独立 `target/`、`node_modules/`（已识别 Node 项目自动放行）与配置允许的构建产物随目录一次性释放，不影响主工作树的依赖缓存；非白名单 gitignored 本地文件会阻断移除以防误删。
 
 ## 6. 高质量 PR 正文规范（`pr` 模式）
@@ -77,7 +78,7 @@ python3 -B <skill_dir>/scripts/workflow.py pr \
 
 <最小视图：用最能说清本次改动的一种形式——伪代码/状态 diff、调用树、组件树、浅层目录 diff 或 Mermaid 交互图>
 
-- **Why & Decisions:** <根因、外部行为变更、审代码看不出的架构取舍及放弃备选；关联 docs/specs/<slug>/spec.md 或任务卡>
+- **Why & Decisions:** <根因、外部行为变更、审代码看不出的架构取舍及放弃备选；如沉淀了永久设计文档/ADR 请附上路径>
 
 ## Evidence
 

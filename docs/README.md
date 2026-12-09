@@ -1,6 +1,6 @@
 # dev-workflow 文档索引
 
-> 全部设计文档、开发规范、任务规格与 Agent 工程清单统一存放在 `docs/`（跟随 Git）；易失运行态、缓存与隔离 worktree 统一收口到 `.workflow/`（不跟随 Git）。
+> `docs/` 仅存放随代码长期演进的项目永久文档（设计书、实现说明、运维与验证手册、不可机检红线，跟随 Git）；单次任务的 Spec/任务卡、临时产物、缓存与隔离 worktree 统一收口到 `.workflow/`（不跟随 Git，完成后可自动清理）。
 
 ## 项目目录约定
 
@@ -14,10 +14,9 @@
 - `agents/`：
   - [冷启动验证手册](agents/verify.md)
   - [高危域不变量清单](agents/invariants.md)
-- `specs/`：中大型/跨会话任务 Spec 与垂直切片任务卡（`docs/specs/<slug>/spec.md` 与 `tasks/`）
 - `research/`：需随 Git 长期留存的一手技术/架构调研报告（按需创建；一次性探索放 `.workflow/runtime/research/`）
 - `adr/`：架构决策记录（按需创建）
-- `<领域>/<功能>.md`：按领域划分的设计说明（按需创建）
+- `<领域>/<功能>.md`：按领域划分的永久设计/实现/运维文档（按需创建；临时任务 Spec 与任务卡放 `.workflow/tasks/<slug>/`，不进 `docs/`）
 
 ## 技能总览与替换安装
 

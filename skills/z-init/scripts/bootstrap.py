@@ -26,7 +26,8 @@ MANAGED_HOOK_MARKER = "Managed by dev-workflow (project-bootstrap)"
 KNOWN_OFFICIAL_HOOK_SHA256: dict[str, frozenset[str]] = {
     "pre-commit": frozenset(
         {
-            "2e738a6a4d784097a9e9f083f102f47170b9e9729404fd8ec15108226c8e444b",  # current
+            "7f788b87499a3c538672e1c0c44f3292b9a3a00d5dcb9c8be1a26bf716306a88",  # current
+            "2e738a6a4d784097a9e9f083f102f47170b9e9729404fd8ec15108226c8e444b",  # ab4b9de
             "bc6670ebf84cc8a3f007f677a4872043d3c972a9efe8b1fe0f8504e0e48a5e48",  # c24cc11c
             "7e4bf0a76f2d11294af1109a19f4f73277e7e645b5e7f1e5ec208e05784189e5",  # f94032ed / 688ce5fc
             "779a767d74e0246caa231e87df9c8d09dc126b1473571b5fcfe774922f3efb79",  # 36da7eab
@@ -36,7 +37,8 @@ KNOWN_OFFICIAL_HOOK_SHA256: dict[str, frozenset[str]] = {
     ),
     "pre-push": frozenset(
         {
-            "8e3ee44c9e0bc8c2c6d16ed65cf1fe7fdb6d86b9f45aff25bd0e459cd3e919a9",  # current
+            "044b11f4e02c071e7f95ef7670c2828c5bc06d24896216f670887509f5604cf3",  # current
+            "8e3ee44c9e0bc8c2c6d16ed65cf1fe7fdb6d86b9f45aff25bd0e459cd3e919a9",  # ab4b9de
             "529cd6fc775836059aef304b8069f4ab93dadb4ff5798dadda639b5f4b4c563e",  # c24cc11c
             "5d98776e2cb99c59f6ba5eff34a2b7b4576b56ca26e2bcd533dc12ab95f836d8",  # f94032ed / 2dd84ebb
             "6f27d43fcc31ddde8b8aa5dc0eff4d7bdcb0e862c5d8c78a96449ee1b21f71ab",  # 7f5607ec
@@ -44,7 +46,8 @@ KNOWN_OFFICIAL_HOOK_SHA256: dict[str, frozenset[str]] = {
     ),
     "post-merge": frozenset(
         {
-            "6f2d8bdbeb205b2ef9294e6b815e67aa20559c8676d8de90a5faa383b23dc71c",  # current
+            "dff6cae949fe7608452bd4b38c02692d113adc8207d1e35e300c09965da344bd",  # current
+            "6f2d8bdbeb205b2ef9294e6b815e67aa20559c8676d8de90a5faa383b23dc71c",  # ab4b9de
             "02b1cc6d497069909370d43d875fb86b8dbfbe0566aad79634f9188247fd0514",  # f94032ed / 36da7eab
             "867a54f6edbb7e62fd90edc5b67499caadb32b75f7f0c6795a5df230260f0820",  # 2dd84ebb
             "26956a9bab5747129f3a7c627903bda57c729f8aaf97ac5775647b079a33349c",  # 7f5607ec
@@ -66,9 +69,10 @@ PERMANENT_AGENTS_RULES: tuple[tuple[str, str], ...] = (
 
 WORKFLOW_DIR_NAME = ".workflow"
 DEFAULT_RUNTIME_DIR = ".workflow/runtime"
+DEFAULT_TASKS_DIR = ".workflow/tasks"
 DEFAULT_CACHE_DIR = ".workflow/cache"
 DEFAULT_WORKTREE_ROOT = ".workflow/worktrees"
-RESERVED_WORKFLOW_SUBDIRS = {"runtime", "cache"}
+RESERVED_WORKFLOW_SUBDIRS = {"runtime", "cache", "tasks"}
 
 STACK_PRESETS: dict[str, dict[str, list[str]]] = {
     "go": {
@@ -383,7 +387,7 @@ def validate_worktree_root(repo: Path, raw_value: Any) -> str:
         or rel_parts[1].lower() in RESERVED_WORKFLOW_SUBDIRS
     ):
         raise BootstrapError(
-            f"Invalid --worktree-root {raw_value!r}: must stay under '{WORKFLOW_DIR_NAME}/' outside runtime/cache."
+            f"Invalid --worktree-root {raw_value!r}: must stay under '{WORKFLOW_DIR_NAME}/' outside runtime/cache/tasks."
         )
     return normalized
 
@@ -573,7 +577,7 @@ def plan_workflow_dirs(
 ) -> tuple[dict[str, str], list[Path]]:
     statuses: dict[str, str] = {}
     to_create: list[Path] = []
-    targets = dedupe_keep_order([DEFAULT_RUNTIME_DIR, DEFAULT_CACHE_DIR, worktree_root_rel])
+    targets = dedupe_keep_order([DEFAULT_RUNTIME_DIR, DEFAULT_TASKS_DIR, DEFAULT_CACHE_DIR, worktree_root_rel])
     for rel in targets:
         d = assert_safe_repo_path(repo, rel)
         if d.exists():
@@ -1232,6 +1236,7 @@ def main(argv: list[str] | None = None) -> int:
                 "docs",
                 "docs/rules",
                 DEFAULT_RUNTIME_DIR,
+                DEFAULT_TASKS_DIR,
                 DEFAULT_CACHE_DIR,
                 effective_wt_root,
             )
@@ -1311,7 +1316,9 @@ def main(argv: list[str] | None = None) -> int:
             )
             wf_dirs_status = {
                 f"{rel}/": "created"
-                for rel in dedupe_keep_order([DEFAULT_RUNTIME_DIR, DEFAULT_CACHE_DIR, effective_wt_root])
+                for rel in dedupe_keep_order(
+                    [DEFAULT_RUNTIME_DIR, DEFAULT_TASKS_DIR, DEFAULT_CACHE_DIR, effective_wt_root]
+                )
             }
             docs_status = {"docs/README.md": "created", "docs/rules/README.md": "created"}
             mise_status = "created"
