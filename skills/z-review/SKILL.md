@@ -23,7 +23,7 @@ description: 按 Standards（仓库规范与异味基线）与 Spec（需求规�
      - **区分硬违规与启发判断**：违反仓库规范可判硬问题；基线异味始终标注为启发式判断建议。
      - **永久文档三不写核查**：若 diff 新增或修改了 `docs/`、`AGENTS.md`、`CLAUDE.md` 等永久文档，凡属①复述代码已有事实、②可用类型/Linter/测试表达的约束、③任务规划或临时调研等时效性内容，一律判违规并要求删改、代码化或移入 `.workflow/`。
 3. **按双轴分离执行审查**：
-   - 按 [`references/smell-baseline.md`](references/smell-baseline.md) 分别基于完整 diff 命令、提交列表及各自对应信源独立完成 Standards 轴与 Spec 轴核对（不混传开发过程讨论，不交叉污染）。具体采用独立上下文、多审查者并行还是顺序分步执行，由当前执行环境（ADE）决定。
+   - 按 [`references/smell-baseline.md`](references/smell-baseline.md) 分别基于完整 diff 命令、提交列表及各自对应信源独立完成 Standards 轴与 Spec 轴核对（不混传开发过程讨论，不交叉污染）。具体采用独立上下文、多审查者并行还是顺序分步执行，由当前执行环境（ADE）决定（顶层主会话可结合 `z-roles` 中的 `reviewer` 偏好引导独立分派）。
 4. **双轴分列报告**：
    - 按 `## Standards` 与 `## Spec` 独立输出两份结果，保留逐文件/逐条规格引用，**不做跨轴合并或跨轴重排**。
    - 结尾用一行总结每轴发现总数及各轴最严重项（若有）。
