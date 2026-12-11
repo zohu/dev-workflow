@@ -2,15 +2,15 @@
 
 个人自研软件开发工作流技能仓，采用 **短技能（≤ 50 行）+ 项目薄壳（`.agents/` + `docs/`）+ 机械硬护栏（`.githooks/` + 确定性 Python CLI + 可执行规则测试）+ 项目自包含运行态（`.workflow/`）** 的四层架构。
 
-## 技能组成（11 项通用技能与 1 项 T3 专用流程）
+## 技能组成（自包含体系 · 共 11 项）
 
 ### 核心流程技能（5 项）
 
 | 目录 | 技能名 | 触发方式 | 职责 |
 | --- | --- | --- | --- |
-| `skills/z-git` | `z-git` | 自动触发 | 主干短命分支/项目内 worktree 迭代、`local`/`pr` 双模式合并（含 PR 正文规范）、`mise.toml` 门禁检查与自动清理磁盘 |
+| `skills/z-git` | `z-git` | 自动触发 | 主干短命分支迭代、`local`/`pr` 双模式交付（含 PR 正文规范）、`mise.toml` 门禁检查与自动清理磁盘（尊重 ADE 自管 worktree） |
 | `skills/z-init` | `z-init` | 手动触发（`/z-init`，日常 0 上下文开销） | 新项目一键初始化、已有复杂项目三步走接入与已接入项目升级（含 `mise.toml`/Hook/常驻 Rule） |
-| `skills/z-task` | `z-task` | 按条件自动触发，也可手动 `/z-task` | 分阶段交付、跨会话续做或交接，多个交付结果需协调，或关键业务取舍影响多处验收时，先澄清并确认 Spec，再拆任务卡；单会话可直接验收的单目标默认跳过。[启用与跳过标准](skills/z-task/SKILL.md#启用与跳过标准) |
+| `skills/z-task` | `z-task` | 按条件自动触发，也可手动 `/z-task` | 分阶段交付、跨会话续做或交接，多个交付结果需协调，或关键业务取舍影响多处验收时，先澄清并确认 Spec，再拆带显式依赖的任务卡（串行/并行与工作区交给 ADE）；单会话可直接验收的单目标默认跳过。[启用与跳过标准](skills/z-task/SKILL.md#启用与跳过标准) |
 | `skills/z-verify` | `z-verify` | 自动触发 | 单会话半页契约、真实取证与独立验收、生成 `docs/agents/verify.md`、将重复失败固化为门禁 |
 | `skills/z-inv` | `z-inv` | 自动触发 | 高危逻辑可执行不变量校验与 `docs/agents/invariants.md` |
 
@@ -77,15 +77,7 @@ python3 -B skills/z-init/scripts/bootstrap.py /path/to/repo --main-policy pr --i
 
 ## 安装与启用
 
-将 [skills](skills) 下需要的技能目录复制或链接到目标 Agent 的技能目录。每个入口为 `<技能名>/SKILL.md`。项目初始化使用 `z-init`，日常开发按各技能的触发条件执行。
-
-### T3 专用团队流程
-
-`z-team` 在通用技能目录之外。把 [hosts/t3/z-team](hosts/t3/z-team) 作为独立目录保留在本机，例如 `~/.local/share/dev-workflow/t3/z-team`。从旧版升级时，先移除各 Agent 通用技能目录中旧的 `z-team` 安装及自动部署项。
-
-在 T3 使用的宿主指令中配置以下入口，将路径替换为实际安装位置：
-
-> 用户点名 `z-team`，或任务涉及 UI/UX 设计或改稿、独立评审、核心改动的协作或独立验收时，只有用户顶层会话同时具有非空 `T3CODE_THREAD_ID` 和可调用的 `t3_thread_read` 才进入团队流程。受委派成员直接完成原任务。用该 ID 读取本线程（limit=1、runLimit=1、maxCharsPerItem=1），将结构化结果送入 `python3 -B ~/.local/share/dev-workflow/t3/z-team/scripts/resolve_team.py coordinator --entrypoint`。仅在退出成功且 `isCoordinator` 为 true 时读取返回的 `entrypoint`；其他情况沿用当前工作流。
+将 [skills](skills) 下需要的技能目录复制或链接到目标 Agent 的技能目录。每个入口为 `<技能名>/SKILL.md`。项目初始化使用 `z-init`，日常开发按各技能的触发条件执行；派工、并发隔离与 worktree 生命周期交由当前 ADE / 执行环境决定。
 
 ## 本地验证
 

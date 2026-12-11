@@ -1,9 +1,9 @@
 ---
 name: z-review
-description: 按 Standards（仓库规范与异味基线）与 Spec（需求规格一致）双轴独立并行审查自某基点以来的代码变更（自动触发可选技能）。当用户要求审查分支、PR、未提交改动或跨 ≥ 2 模块变更准备合入时自动启用；空 diff 或单行注释/文案微调直接跳过。
+description: 按 Standards（仓库规范与异味基线）与 Spec（需求规格一致）双轴分离审查自某基点以来的代码变更（自动触发可选技能）。当用户要求审查分支、PR、未提交改动或跨 ≥ 2 模块变更准备合入时自动启用；空 diff 或单行注释/文案微调直接跳过。
 ---
 
-针对指定基点以来的代码变更执行**双轴分离审查**（Standards 轴与 Spec 轴各自使用独立干净上下文，互不污染、绝不合并重排，防止一轴通过掩盖另一轴失败）。异味基线与双轴提示词模板见 [`references/smell-baseline.md`](references/smell-baseline.md)。
+针对指定基点以来的代码变更执行**双轴分离审查**（Standards 轴与 Spec 轴各自独立核对、互不污染、绝不合并重排，防止一轴通过掩盖另一轴失败）。异味基线与双轴核对模板见 [`references/smell-baseline.md`](references/smell-baseline.md)。
 
 ## 启用与跳过标准
 
@@ -21,8 +21,8 @@ description: 按 Standards（仓库规范与异味基线）与 Spec（需求规�
    - **Standards 轴**：扫描仓库规范文件（`AGENTS.md`、`docs/rules/`、`docs/agents/invariants.md`、`CONTRIBUTING.md`、`CODING_STANDARDS.md` 等），叠加 [`references/smell-baseline.md`](references/smell-baseline.md) 中的 Fowler 12 项异味基线。
      - **仓库规范优先**：文档化仓库标准覆盖默认异味基线；**跳过 Linter / 类型检查 / Hook / CI 已机检项**。
      - **区分硬违规与启发判断**：违反仓库规范可判硬问题；基线异味始终标注为启发式判断建议。
-3. **独立干净上下文并行执行双轴**：
-   - 同时启动两个全新上下文审查者（Standards 审查者 vs Spec 审查者），按 [`references/smell-baseline.md`](references/smell-baseline.md) 传入完整 diff 命令、提交列表及各自对应信源（不混传讨论历史，不交叉污染）。T3 团队由顶层分别派发两轴；成员各自独立执行。其他具备跨模型能力的宿主可优先采用跨家族强推理模型。
+3. **按双轴分离执行审查**：
+   - 按 [`references/smell-baseline.md`](references/smell-baseline.md) 分别基于完整 diff 命令、提交列表及各自对应信源独立完成 Standards 轴与 Spec 轴核对（不混传开发过程讨论，不交叉污染）。具体采用独立上下文、多审查者并行还是顺序分步执行，由当前执行环境（ADE）决定。
 4. **双轴分列报告**：
    - 按 `## Standards` 与 `## Spec` 独立输出两份结果，保留逐文件/逐条规格引用，**不做跨轴合并或跨轴重排**。
    - 结尾用一行总结每轴发现总数及各轴最严重项（若有）。

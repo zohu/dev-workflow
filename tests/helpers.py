@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-T3_TEAM_DIR = REPO_ROOT / "hosts" / "t3" / "z-team"
 WORKFLOW_SCRIPT = REPO_ROOT / "skills" / "z-git" / "scripts" / "workflow.py"
 BOOTSTRAP_SCRIPT = REPO_ROOT / "skills" / "z-init" / "scripts" / "bootstrap.py"
 TEST_RUNTIME_ROOT = REPO_ROOT / ".workflow" / "runtime" / "tests-tmp"

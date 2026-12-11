@@ -14,7 +14,7 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-from helpers import REPO_ROOT, T3_TEAM_DIR
+from helpers import REPO_ROOT
 
 MAX_SKILL_LINES = 50
 MAX_AGENTS_MD_LINES = 20
@@ -34,7 +34,6 @@ CLI_SCRIPTS = (
     REPO_ROOT / "skills" / "z-git" / "scripts" / "workflow.py",
     REPO_ROOT / "skills" / "z-init" / "scripts" / "bootstrap.py",
     REPO_ROOT / "skills" / "z-task" / "scripts" / "taskctl.py",
-    T3_TEAM_DIR / "scripts" / "resolve_team.py",
 )
 HOOK_NAMES = ("pre-commit", "pre-push", "post-merge")
 
@@ -451,7 +450,6 @@ class RepositoryRulesTests(unittest.TestCase):
             *sorted((REPO_ROOT / "docs").rglob("*.md")),
             *sorted((REPO_ROOT / "skills").glob("*/SKILL.md")),
             *sorted((REPO_ROOT / "skills").glob("*/references/*.md")),
-            *sorted(T3_TEAM_DIR.rglob("*.md")),
             *sorted((REPO_ROOT / "skills" / "z-init" / "templates").rglob("*")),
         ]
         for path in checked_files:
@@ -516,6 +514,7 @@ class RepositoryRulesTests(unittest.TestCase):
     def test_bundled_skills_have_no_external_global_skill_dependencies(self) -> None:
         banned_external_skills = (
             "t3-dev-team",
+            "z-team",
             "grilling",
             "domain-modeling",
             "setup-matt-pocock-skills",
@@ -523,7 +522,6 @@ class RepositoryRulesTests(unittest.TestCase):
         skill_docs = [
             *sorted((REPO_ROOT / "skills").glob("*/SKILL.md")),
             *sorted((REPO_ROOT / "skills").glob("*/references/*.md")),
-            *sorted(T3_TEAM_DIR.rglob("*.md")),
         ]
         for path in skill_docs:
             text = path.read_text(encoding="utf-8")

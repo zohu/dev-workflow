@@ -27,17 +27,17 @@ description: 需要把规格、依赖或进度落盘到工作流任务态（.wor
 
 ## 阶段 2 · 垂直切片拆分与依赖图固化
 
-1. 按 **Tracer Bullet 垂直切片** 拆任务（每卡切穿端到端最小可验证行为、单会话可完；大范围机械重构例外采用 **Expand–Contract** 三阶段）。
+1. 按 **Tracer Bullet 垂直切片** 拆任务（每卡切穿端到端最小可验证行为；大范围机械重构例外采用 **Expand–Contract** 三阶段）。每张任务卡只写明**交付结果、验收条件和直接前置依赖**（无依赖明确写 `none`），不写死派工、代理或工作区。
 2. 先以编号清单向用户展示每张卡的标题、`Blocked by` 与端到端交付行为，确认粒度与依赖边无误后再落盘。
 3. 逐卡运行 `taskctl.py add-task <slug> <slice-slug> --title "..." [--blocked-by 01,02] [--slice-type vertical]` 写入 `.workflow/tasks/<slug>/tasks/NN-<slice>.md`，并运行 `taskctl.py validate <slug> --strict` 确认无环依赖、无悬空引用。
 
-## 阶段 3 · 按 Frontier 执行、验收与收口
+## 阶段 3 · 按 Frontier 推进、验收与收口
 
 1. 运行 `python3 -B <skill_dir>/scripts/taskctl.py frontier <slug> --json` 获取当前无阻塞可执行前沿。
-2. **执行分发**：
-   - **串行 / 单切片**：在 `z-git` 特性分支内通过 `taskctl.py claim` 认领（自动更新共享 `.workflow/tasks/<slug>/`，不进 Git 提交）、开发、自测与提交代码，按 `z-verify` 对最终候选独立验收，勾选已验证任务卡验收项并 `done`，再按项目策略交付。
-   - **多切片并行**：保持主干干净，对写入互斥的就绪切片分别建立项目内 worktree，各切片直接通过 `taskctl.py` 共享读写主仓 `.workflow/tasks/<slug>/`（进程锁串行，无 Git 冲突），按同一顺序逐片同步、复验与合入。使用宿主派工时按[并行协议](references/spec-and-slices.md)交回提交与证据。
-3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可在干净会话中直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡启动，避免长会话中途过早压缩。
+2. **按依赖推进（执行方式交由 ADE）**：
+   - 前置任务的必要产出可用后，该卡即可开始；串行或并行执行、派工方式及分支/worktree 安排均由执行环境（ADE）决定，不在流程中硬性限制。
+   - 执行中通过 `taskctl.py claim <slug> <id>` 认领，完成后核验验收项并 `taskctl.py done <slug> <id>`（进程锁串行读写主仓共享的 `.workflow/tasks/<slug>/`，不进 Git 提交）；最终交付前按 `z-verify` 验收并经 `z-git` 合入主干。
+3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡按需在干净上下文中启动，避免长会话中途过早压缩。
 4. 全部任务卡 `done` 且总验收通过后，若本次产出了长期有效的设计/实现/运维结论则沉淀进 `docs/`（或 `docs/adr/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
 
 **完成标准**：临时任务态仅存于 `.workflow/tasks/<slug>/`（未污染 `docs/` 与 Git）、`taskctl.py validate <slug> --strict` 绿灯、所有切片均经真实门禁与验收并标 `done`、有长期价值的结论已沉淀进 `docs/`、Spec 已完结并可自动清理。

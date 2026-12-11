@@ -6,7 +6,6 @@
 | --- | --- | --- |
 | `skills/z-git/**` | `python3 -B -m unittest discover -s tests -p "test_workflow.py" -v` | 分支/项目内 worktree、local/pr 模式、`mise.toml` 规则与清理全链路 |
 | `z-git verify-candidate` | `python3 -B -m unittest discover -s tests -p "test_candidate.py" -v` | 固定候选、切片串行合入与实际子模块 checkout 核验 |
-| `hosts/t3/z-team/**` | `python3 -B -m unittest discover -s tests -p "test_team*.py" -v` | T3 顶层身份、成员隔离、角色选模、授权及失败重试；总门禁同时使用可用的系统 Python 3.9/3.10 |
 | `skills/z-init/**` | `python3 -B -m unittest discover -s tests -p "test_bootstrap.py" -v` | 幂等初始化、`mise.toml`/`.workflow/`/`docs/` 骨架、常驻 Rule 补齐、逃逸拒绝与 Git Hook 拦截 |
 | `skills/z-task/**` | `python3 -B -m unittest discover -s tests -p "test_taskctl.py" -v` | Spec 与垂直切片任务图（DAG）校验、环检测、Frontier 计算与状态机流转 |
 | 技能文档 / 模板 / Hooks / `mise.toml` / 依赖边界 | `python3 -B -m unittest discover -s tests -p "test_repo_rules.py" -v` | 可执行仓库规范守卫（短技能行数、薄壳 `AGENTS.md`、`mise.toml ≤ 2 行`、纯标准库、Hook 一致性） |
@@ -20,14 +19,14 @@
 - 最小健康检查：
   ```bash
   python3 -B skills/z-git/scripts/workflow.py doctor --strict --repo . --json
-  find skills hosts/t3 -name "__pycache__" -o -name "*.pyc"
+  find skills -name "__pycache__" -o -name "*.pyc"
   ```
-- 就绪信号：`doctor --strict` 退出码 `0` 且 `"ok": true`，且 `skills/` 与 `hosts/t3/` 下无任何 `__pycache__` 或 `.pyc` 残留。
+- 就绪信号：`doctor --strict` 退出码 `0` 且 `"ok": true`，且 `skills/` 下无任何 `__pycache__` 或 `.pyc` 残留。
 
 ## 3. 驱动与取证（Drive & Evidence）
 
 - 所有测试夹具在 `<repo>/.workflow/runtime/tests-tmp/` 下创建隔离临时 Git 仓库（其隔离 worktree 位于各临时仓库自身的 `.workflow/worktrees/` 内），绝不触碰仓库外目录或 `~/`。
-- 取证记录：保留测试命令、退出码、通过用例数、`workflow.py doctor` 输出摘要与 `find skills hosts/t3 -name "__pycache__"` 结果。
+- 取证记录：保留测试命令、退出码、通过用例数、`workflow.py doctor` 输出摘要与 `find skills -name "__pycache__"` 结果。
 
 ## 4. 清理边界（Cleanup）
 

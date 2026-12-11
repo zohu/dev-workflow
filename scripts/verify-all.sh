@@ -11,7 +11,6 @@ if [ -x /usr/bin/python3 ]; then
     3.9|3.10)
       printf '[verify] Running fallback repo rules on Python %s (/usr/bin/python3)\n' "$sys_py_ver"
       /usr/bin/python3 -B -m unittest discover -s tests -p "test_repo_rules.py" -v
-      /usr/bin/python3 -B -m unittest discover -s tests -p "test_team*.py" -v
       py39_checked=1
       ;;
   esac
@@ -22,8 +21,8 @@ fi
 
 python3 -B skills/z-git/scripts/workflow.py doctor --strict --repo .
 
-stray="$(find skills hosts/t3 -name "__pycache__" -o -name "*.pyc")"
+stray="$(find skills -name "__pycache__" -o -name "*.pyc")"
 if [ -n "$stray" ]; then
-  printf 'Error: unexpected Python bytecode in workflow skills or T3 resources:\n%s\n' "$stray" >&2
+  printf 'Error: unexpected Python bytecode in workflow skills:\n%s\n' "$stray" >&2
   exit 1
 fi
