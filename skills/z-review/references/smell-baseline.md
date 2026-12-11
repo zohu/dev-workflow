@@ -31,7 +31,7 @@
 
 ### Standards 轴（仅基于本轴输入独立核对，输出 ≤ 400 字）
 - **输入**：审查模式对应的精确 diff 命令与提交列表（分支/PR 模式：`git diff <base>...<head>` 与 `git log <base>..<head> --oneline`；未提交 WIP 模式：分别传入 `git diff --cached`、`git diff`、`git ls-files --others --exclude-standard`，必要时附 `git diff <base>...HEAD`）、仓库规范文件清单、完整第 2 节异味基线。
-- **任务**：逐文件/hunk（WIP 模式注明所属层：staged / unstaged / untracked）报告：(a) 违背仓库文档规范之处（必须引用具体文件与条款）；(b) 识别到的基线异味（具名并引用代码片段）。严格区分“硬规范违规”与“启发式异味判断”；仓库规范覆盖基线；跳过工具已机检项。
+- **任务**：逐文件/hunk（WIP 模式注明所属层：staged / unstaged / untracked）报告：(a) 违背仓库文档规范之处（必须引用具体文件与条款）；(b) 识别到的基线异味（具名并引用代码片段）；(c) 若 diff 触及 `docs/`、`AGENTS.md`、`CLAUDE.md` 等永久文档，打回违反“三不写”（复述代码已有事实 / 本可用类型或测试表达的约束 / 时效性过程内容）的新增文本。严格区分“硬规范违规”与“启发式异味判断”；仓库规范覆盖基线；跳过工具已机检项。
 
 ### Spec 轴（仅基于本轴输入独立核对，输出 ≤ 400 字）
 - **输入**：同上精确 diff 命令与提交列表、对应 `.workflow/tasks/<slug>/spec.md`（及关联任务卡/任务契约）。

@@ -516,13 +516,28 @@ class WorkflowCliTests(unittest.TestCase):
         assert doc_s2 is not None
         self.assertTrue(any("Empty verify.md" in i for i in doc_s2["issues"]))
 
-        # Populated verify.md turns --strict green
+        # Populated verify.md turns --strict green (and <=20-line AGENTS.md emits no bloat warning)
         verify_path.write_text("# Verify\n\n- `pytest`\n", encoding="utf-8")
         proc_s3, doc_s3 = run_workflow(repo, "doctor", "--strict")
         self.assertEqual(proc_s3.returncode, 0)
         assert doc_s3 is not None
         self.assertTrue(doc_s3["ok"])
         self.assertEqual(doc_s3["issues"], [])
+        self.assertFalse(any("AGENTS.md" in w for w in doc_s3["warnings"]))
+
+        # Overlong AGENTS.md (>20 lines) emits a non-blocking soft warning even under --strict
+        agents_path = repo / "AGENTS.md"
+        orig_agents = agents_path.read_text(encoding="utf-8")
+        agents_path.write_text(orig_agents + "\n" + "\n".join(f"- extra line {i}" for i in range(10)) + "\n", encoding="utf-8")
+        try:
+            proc_bloat, doc_bloat = run_workflow(repo, "doctor", "--strict")
+            self.assertEqual(proc_bloat.returncode, 0)
+            assert doc_bloat is not None
+            self.assertTrue(doc_bloat["ok"])
+            self.assertEqual(doc_bloat["issues"], [])
+            self.assertTrue(any("AGENTS.md" in w and "20" in w for w in doc_bloat["warnings"]))
+        finally:
+            agents_path.write_text(orig_agents, encoding="utf-8")
 
         # Unreadable verify.md (000): default doctor stays green (existence only); --strict emits structured JSON error
         verify_path.chmod(0o000)

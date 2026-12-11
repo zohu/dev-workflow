@@ -16,7 +16,7 @@
 
 ## 2. Spec 文档规范（`.workflow/tasks/<slug>/spec.md`）
 
-Spec 与任务卡属于**单次交付的临时执行态**，统一存放于主仓 `.workflow/tasks/<slug>/`（不进 Git、不放进 `docs/`）。`taskctl.py` 会通过主工作树自动锚定到同一目录，使跨会话与多工作区协作共享同一真理源且不污染 Git 提交历史；任务完结后，仅把有长期价值的设计/实现/运维结论沉淀进 `docs/` 对应永久文档或 `docs/adr/`，过程文件随 `.workflow/tasks/<slug>/` 清理。
+Spec 与任务卡属于**单次交付的临时执行态**，统一存放于主仓 `.workflow/tasks/<slug>/`（不进 Git、不放进 `docs/`）。`taskctl.py` 会通过主工作树自动锚定到同一目录，使跨会话与多工作区协作共享同一真理源且不污染 Git 提交历史；任务完结后，仅把代码与测试无法表达的不可逆决策（Why）、外部边界或运维变更沉淀进 `docs/`（或 `docs/adr/`），严禁复述代码实现或保留过程文档；过程文件随 `.workflow/tasks/<slug>/` 清理。
 
 ### 必填章节与写作要求
 

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 MAX_MISE_TASK_LINES = 2
+MAX_AGENTS_MD_LINES = 20
 ROOT_DEPLOY_EXACT_NAMES = {
     "dockerfile",
     "containerfile",
@@ -2506,6 +2507,23 @@ def find_root_layout_warnings(repo_root: Path) -> list[str]:
     return warnings
 
 
+def find_agents_md_warnings(repo_root: Path) -> list[str]:
+    """Emit a non-blocking soft warning when root AGENTS.md exceeds MAX_AGENTS_MD_LINES."""
+    agents_md = repo_root.resolve() / "AGENTS.md"
+    if not agents_md.is_file() or agents_md.is_symlink():
+        return []
+    try:
+        line_count = len(agents_md.read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return []
+    if line_count > MAX_AGENTS_MD_LINES:
+        return [
+            f"AGENTS.md has {line_count} lines (recommended <= {MAX_AGENTS_MD_LINES}); "
+            "codify checkable rules into tests/linters/hooks and keep AGENTS.md thin."
+        ]
+    return []
+
+
 def check_diff_hygiene(
     repo: Path,
     base_ref: str,
@@ -2866,6 +2884,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     _, mise_errs = check_mise_toml_in_repo(current_root)
     errors.extend(mise_errs)
     warnings.extend(find_root_layout_warnings(current_root))
+    warnings.extend(find_agents_md_warnings(current_root))
 
     emit_output(
         {
@@ -4104,6 +4123,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         issues.extend(mise_errs)
 
     warnings.extend(find_root_layout_warnings(current_root))
+    warnings.extend(find_agents_md_warnings(current_root))
 
     if not (current_root / "docs" / "README.md").is_file():
         doc_target.append("Missing docs/README.md (run z-init to initialize docs skeleton).")

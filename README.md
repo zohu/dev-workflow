@@ -37,13 +37,13 @@
 ├── deploy/                     # 进 git：全部部署相关资源（Dockerfile / compose / k8s / Helm / systemd 等）
 ├── .githooks/                  # 进 git：pre-commit（含 mise.toml 门禁）/ pre-push / post-merge
 ├── .agents/workflow.json       # 进 git：策略与清理白名单（硬禁止 worktree 逃逸出 .workflow/）
-├── docs/                       # 进 git：仅存项目永久文档（设计书、实现说明、运维/验证手册与不可机检红线；不放临时任务文档）
+├── docs/                       # 进 git：仅存代码与测试无法表达的永久文档（Why 决策、外部/运维事实、verify.md、不可机检红线；三不写：不复述代码、不写可机检约束、不放时效过程）
 │   ├── README.md               # 文档与项目目录约定总索引
-│   ├── rules/                  # 自动化检查无法捕捉的项目规范与红线
+│   ├── rules/                  # 暂无法机检的极简规范红线
 │   ├── agents/                 # verify.md / invariants.md
-│   ├── research/               # 需长期留存的一手技术/架构调研报告（按需创建；一次性探索放 .workflow/runtime/research/）
-│   ├── adr/                    # 架构决策记录（按需懒创建）
-│   └── <领域>/<功能>.md         # 按领域按需组织的永久设计/实现/运维文档
+│   ├── research/               # 仅存稳定外部协议/架构边界（常规调研默认放 .workflow/runtime/research/）
+│   ├── adr/                    # 不可逆架构决策与取舍理由（按需懒创建）
+│   └── <领域>/<功能>.md         # 按领域按需记录外部边界或运维说明（不复述代码实现）
 └── .workflow/                  # 不进 git（整目录入 .gitignore）：唯一本地易失工作流根
     ├── runtime/                # 临时日志、截图、探索笔记、测试沙盒（每次 finish 必清）
     ├── tasks/<slug>/           # 中大型/跨会话任务过程态（spec.md + tasks/NN-*.md；跨 worktree 共享；完结后自动清理）

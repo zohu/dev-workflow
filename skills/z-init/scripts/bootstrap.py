@@ -59,7 +59,7 @@ MAX_AGENTS_MD_LINES = 20
 PERMANENT_AGENTS_RULES: tuple[tuple[str, str], ...] = (
     (
         "代码化优先",
-        "- 代码化优先：可机检的规范、架构边界与约束优先落入类型、Schema、Linter、测试或 CI；`AGENTS.md` 与 `docs/rules/` 仅保留自动化检查无法捕捉的决策依据、业务意图与极薄入口指针。",
+        "- 代码化优先：永久文档（`AGENTS.md`、`docs/`）严禁复述代码已有事实、严禁写入可用类型/Schema/Linter/测试表达的约束、严禁落盘任务规划等时效性过程内容；仅保留自动化检查无法捕捉的决策依据（Why）、外部/运维事实与极薄入口指针。",
     ),
     (
         "失败固化为门禁",

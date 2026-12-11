@@ -27,7 +27,7 @@ disable-model-invocation: true
      - `.agents/workflow.json`（策略与清理白名单；硬禁止 `worktree_root` 逃逸出 `.workflow/`）
      - `.githooks/{pre-commit,pre-push,post-merge}`（含 `mise.toml` ≤ 2 行提交拦截）与 `.gitignore`（忽略 `.workflow/`）
      - `.workflow/{runtime,tasks,cache,worktrees}/`（项目内唯一本地易失工作流目录，不进 Git）
-     - `docs/README.md` 与 `docs/rules/README.md`（仅存项目永久设计/实现/运维文档与不可机检规范，跟随 Git；不放临时任务文档）
+     - `docs/README.md` 与 `docs/rules/README.md`（仅存代码与测试无法表达的决策/外部/运维事实与暂无法机检红线，跟随 Git；严守永久文档三不写）
      - 薄壳 `AGENTS.md`（≤ 20 行；已有 `AGENTS.md` 时自动检查并幂等补入“代码化优先”与“失败固化为门禁”两条常驻 Rule）
 3. **补齐项目事实清单**：
    - 衔接 `z-verify` 分支 C，扫描真实构建/测试入口生成 `docs/agents/verify.md`，并**至少试跑一条核心门禁命令**确认无死路径。

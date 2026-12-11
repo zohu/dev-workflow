@@ -21,7 +21,7 @@ description: 需要把规格、依赖或进度落盘到工作流任务态（.wor
 2. **结构化追问消歧义**（需求未清时）：逐分支追问业务目标、边界、异常路径与不可逆取舍，能从代码查明的事实自行查明、不问用户；关键术语或架构取舍落定时，按需懒创建/更新 `docs/GLOSSARY.md` 或 `docs/adr/NNNN-<slug>.md`。
 3. **验证高不确定性设计**（可选）：状态模型或交互难以纸上拍板时，在 `.workflow/runtime/` 或独立原型分支做最小一次性验证，将验证出的状态机/Schema 决策提炼进 Spec。
 4. **生成并锁定 Spec**：
-   - 运行 `python3 -B <skill_dir>/scripts/taskctl.py init <slug> --title "<标题>"` 在主仓 `.workflow/tasks/<slug>/` 创建 `spec.md` 与 `tasks/`（不进 Git、跨 worktree 共享；`docs/` 只存永久设计/实现/运维文档）。
+   - 运行 `python3 -B <skill_dir>/scripts/taskctl.py init <slug> --title "<标题>"` 在主仓 `.workflow/tasks/<slug>/` 创建 `spec.md` 与 `tasks/`（不进 Git、跨 worktree 共享；`docs/` 严守三不写，仅存代码与测试无法表达的永久决策与运维事实）。
    - 按 [`references/spec-and-slices.md`](references/spec-and-slices.md) 写清问题、方案、行为决策（不写易过时文件路径和实现片段）、高危不变量（命中高危域衔接 `z-inv`）、最高测试接缝、验收标准（衔接 `docs/agents/verify.md`）与 `Out of Scope`。
    - 运行 `taskctl.py ready-spec <slug>` 机检必填章节与验收项，经用户确认后锁定。
 
@@ -38,6 +38,6 @@ description: 需要把规格、依赖或进度落盘到工作流任务态（.wor
    - 前置任务的必要产出可用后，该卡即可开始；串行或并行执行、派工方式及分支/worktree 安排均由执行环境（ADE）决定，不在流程中硬性限制。
    - 执行中通过 `taskctl.py claim <slug> <id>` 认领，完成后核验验收项并 `taskctl.py done <slug> <id>`（进程锁串行读写主仓共享的 `.workflow/tasks/<slug>/`，不进 Git 提交）；最终交付前按 `z-verify` 验收并经 `z-git` 合入主干。
 3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡按需在干净上下文中启动，避免长会话中途过早压缩。
-4. 全部任务卡 `done` 且总验收通过后，若本次产出了长期有效的设计/实现/运维结论则沉淀进 `docs/`（或 `docs/adr/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
+4. 全部任务卡 `done` 且总验收通过后，仅当本次产出了**代码与测试无法表达的不可逆决策（Why）、外部边界或运维变更**时才沉淀进 `docs/`（严禁复述代码实现或把任务规划搬进 `docs/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
 
 **完成标准**：临时任务态仅存于 `.workflow/tasks/<slug>/`（未污染 `docs/` 与 Git）、`taskctl.py validate <slug> --strict` 绿灯、所有切片均经真实门禁与验收并标 `done`、有长期价值的结论已沉淀进 `docs/`、Spec 已完结并可自动清理。

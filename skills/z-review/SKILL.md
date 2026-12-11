@@ -21,6 +21,7 @@ description: 按 Standards（仓库规范与异味基线）与 Spec（需求规�
    - **Standards 轴**：扫描仓库规范文件（`AGENTS.md`、`docs/rules/`、`docs/agents/invariants.md`、`CONTRIBUTING.md`、`CODING_STANDARDS.md` 等），叠加 [`references/smell-baseline.md`](references/smell-baseline.md) 中的 Fowler 12 项异味基线。
      - **仓库规范优先**：文档化仓库标准覆盖默认异味基线；**跳过 Linter / 类型检查 / Hook / CI 已机检项**。
      - **区分硬违规与启发判断**：违反仓库规范可判硬问题；基线异味始终标注为启发式判断建议。
+     - **永久文档三不写核查**：若 diff 新增或修改了 `docs/`、`AGENTS.md`、`CLAUDE.md` 等永久文档，凡属①复述代码已有事实、②可用类型/Linter/测试表达的约束、③任务规划或临时调研等时效性内容，一律判违规并要求删改、代码化或移入 `.workflow/`。
 3. **按双轴分离执行审查**：
    - 按 [`references/smell-baseline.md`](references/smell-baseline.md) 分别基于完整 diff 命令、提交列表及各自对应信源独立完成 Standards 轴与 Spec 轴核对（不混传开发过程讨论，不交叉污染）。具体采用独立上下文、多审查者并行还是顺序分步执行，由当前执行环境（ADE）决定。
 4. **双轴分列报告**：

@@ -39,7 +39,7 @@
   - `.workflow/tasks/`：多切片任务过程态（`<slug>/spec.md` 与 `tasks/`；未完结任务受硬保护，仅严格验通 `Status: completed` 后在 `finish`/`cleanup` 或 `taskctl.py clean` 中清理）
   - `.workflow/cache/`：本地工具/测试缓存（按 `cleanup.cache.mode` 或 `--clean-cache` 清空内容，保留空目录）
   - `.workflow/worktrees/`：项目内隔离工作树（受清理引擎硬保护，仅由 `workflow.py finish` 证明合入后移除）
-- `docs/`（跟随 Git）：项目永久文档根目录，仅存放设计书、实现说明、运维/验证手册与不可机检规范（`docs/README.md`、`docs/rules/`、`docs/agents/`、`docs/adr/`、`docs/<领域>/<功能>.md`），不放临时任务文档。
+- `docs/`（跟随 Git）：项目永久文档根目录，仅存放代码与测试无法表达的 Why 决策、外部/运维事实、`verify.md` 与暂无法机检的极简红线（`docs/README.md`、`docs/rules/`、`docs/agents/`、`docs/adr/`），严禁复述代码实现或落盘时效性任务文档。
 - `mise.toml`（跟随 Git）：统一遵循标准 **TOML 1.0**（与 Python `tomllib` 及 3.9/3.10 回退解析器严格对齐，单任务 ≤ 2 行）。
 - 技能脚本统一以 `python3 -B` 运行且内置 `sys.dont_write_bytecode = True`，杜绝向技能目录写入 `__pycache__`。
 

@@ -15,9 +15,9 @@ description: 基于一手信源的技术、文档、API 与协议调研并落盘
 1. **明确调研问题与边界**：先将模糊诉求收敛为 1–3 个可证伪的待答问题（版本、约束、对比维度），避免漫无边际抓取网页。
 2. **避免污染主上下文**：大量原始文档查阅与取证尽量隔离完成（是否使用后台/独立上下文由执行环境决定），仅将提炼结论与出处带回主任务。
 3. **严守一手信源**：仅采信官方文档、上游仓库源码/Release Notes、标准规范（RFC/Spec）或实测 API 响应，拒绝二手博客转述或凭记忆断言；每条关键结论必须附精确出处，查无实据者显式标为“未证实/待实测”。
-4. **单一 Markdown 落盘（按留存周期分流，零逃逸）**：
-   - **一次性探索、选型草稿或临时对照**：写入 `<repo>/.workflow/runtime/research/<topic-slug>.md`（不进 Git，收口自动清理）。
-   - **需跨会话或团队长期参考的技术/架构调研**：写入 `<repo>/docs/research/<topic-slug>.md`（跟随 Git，并按需在 `docs/README.md` 补索引）。
+4. **单一 Markdown 落盘（默认易失，零逃逸）**：
+   - **默认（所有常规调研、库版本对比、选型草稿、时效性方案对照）**：写入 `<repo>/.workflow/runtime/research/<topic-slug>.md`（不进 Git，收口自动清理）。
+   - **极少数例外（稳定外部协议/架构边界，且剔除时效性版本流水账、代码与测试无法直接表达）**：才写入 `<repo>/docs/research/<topic-slug>.md`（跟随 Git，并按需在 `docs/README.md` 补索引）。
    - 按 [`references/report-template.md`](references/report-template.md) 组织四段结构并向用户返回核心结论与文件链接。
 
 **完成标准**：结论全部可追溯至一手信源并附精确出处、未证实项已显式标注、报告已写入合规路径（`.workflow/runtime/research/` 或 `docs/research/`）且向用户返回核心结论与文件链接。
