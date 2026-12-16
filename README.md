@@ -10,7 +10,7 @@
 | --- | --- | --- | --- |
 | `skills/z-git` | `z-git` | 自动触发 | 主干短命分支迭代、`local`/`pr` 双模式交付（含 PR 正文规范）、`mise.toml` 门禁检查与自动清理磁盘（尊重 ADE 自管 worktree） |
 | `skills/z-init` | `z-init` | 手动触发（`/z-init`，日常 0 上下文开销） | 新项目一键初始化、已有复杂项目三步走接入与已接入项目升级（含 `mise.toml`/Hook/常驻 Rule） |
-| `skills/z-task` | `z-task` | 按条件自动触发，也可手动 `/z-task` | 分阶段交付、跨会话续做或交接，多个交付结果需协调，或关键业务取舍影响多处验收时，先澄清并确认 Spec，再拆带显式依赖的任务卡（串行/并行与工作区交给 ADE）；单会话可直接验收的单目标默认跳过。[启用与跳过标准](skills/z-task/SKILL.md#启用与跳过标准) |
+| `skills/z-task` | `z-task` | 按条件自动触发，也可手动 `/z-task` | 分阶段交付、跨会话续做或交接，多个交付结果需协调，或关键业务取舍影响多处验收时，先确认 Spec，再按验收、复杂度、依赖或风险做最小必要拆分，逐卡写明依赖。单会话可直接验收的单目标默认跳过。[启用与跳过标准](skills/z-task/SKILL.md#启用与跳过标准) |
 | `skills/z-verify` | `z-verify` | 自动触发 | 单会话半页契约、真实取证与独立验收、生成 `docs/agents/verify.md`、将重复失败固化为门禁 |
 | `skills/z-inv` | `z-inv` | 自动触发 | 高危逻辑可执行不变量校验与 `docs/agents/invariants.md` |
 
@@ -26,7 +26,7 @@
 | `skills/z-research` | `z-research` | 涉及陌生三方库/API/协议规范且仓库代码无法回答，或用户要求一手信源调研落盘 | 仓库内代码/文档可直接查明的事实或基础语法 |
 | `skills/z-tdd` | `z-tdd` | 用户要求 TDD/先写测试，或规则与边界密集的核心行为逻辑需接缝优先红绿推进 | 一次性探索原型、纯文档/配置/样式修改或尚无稳定接缝的胶水代码 |
 | `skills/z-rust` | `z-rust` | 仓库含 `Cargo.toml` 且改动涉及 `*.rs` 代码编写/重构/审查，或处理 Rust 所有权/借用/生命周期/错误/性能/测试 | 非 Rust 项目，或不涉及 `*.rs` 逻辑的纯文档与配置微调 |
-| `skills/z-roles` | `z-roles` | 顶层主会话且 ADE 具备派工能力，命中 UI/UX 设计（`designer`）、≥ 2 个无依赖互斥子任务（`developer`）或独立视角审查（`reviewer`），按 ADE 分桶懒读取 `~/.config/dev-workflow/roles.json` 引导适度并发 | 普通问答、单点串行改动、无派工能力 ADE、受委派子任务或当前 ADE 已设 `disabled` |
+| `skills/z-roles` | `z-roles` | 支持派工的 ADE 顶层主会话遇到 UI/UX 设计（`designer`）、独立审查（`reviewer`）或已有至少两项互不依赖、写入范围不重叠且并发收益高于协作成本的就绪开发任务（`developer`）时，按 ADE 读取 `~/.config/dev-workflow/roles.json` | 普通问答、单点串行改动、无派工能力 ADE、受委派子任务或当前 ADE 已设 `disabled` |
 
 ## 固定目录约定
 
