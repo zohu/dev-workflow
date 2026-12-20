@@ -62,6 +62,8 @@ class BootstrapAndHooksTests(unittest.TestCase):
         self.assertTrue((repo / "docs" / "rules" / "README.md").is_file())
         self.assertTrue((repo / "mise.toml").is_file())
         self.assertEqual(data["files"]["mise.toml"], "created")
+        self.assertIn("affected modules", "\n".join(data["next_steps"]))
+        self.assertIn("按影响范围", agents_text)
 
         hooks_path = run_git(repo, "config", "--get", "core.hooksPath").stdout.strip()
         self.assertEqual(hooks_path, ".githooks")
@@ -1037,7 +1039,9 @@ class BootstrapAndHooksTests(unittest.TestCase):
         res_compat = json.loads(run_bootstrap(str(repo_compat), "--json").stdout)
         joined_compat = "\n".join(res_compat["next_steps"])
         self.assertIn(".agents/verify.md", joined_compat)
-        self.assertNotIn("generate and trial-run docs/agents/verify.md", joined_compat)
+        self.assertIn("affected modules", joined_compat)
+        self.assertEqual((repo_compat / ".agents" / "verify.md").read_text(encoding="utf-8"), "# Legacy Verify\n")
+        self.assertNotIn("docs/agents/verify.md", joined_compat)
 
         # 8. R1 P0-4 & P1-1: Invalid default_branch ref, null fields, Infinity, bool worktree_root, empty remote, list enum
         repo_r1, _, _ = init_bootstrapped_repo(self.sandbox, name="r1-schema", main_policy="pr", with_remote=True)

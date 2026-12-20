@@ -332,6 +332,20 @@ def _has_executable_disable_bytecode(tree: ast.Module) -> bool:
 
 
 class RepositoryRulesTests(unittest.TestCase):
+    def test_verification_table_selects_individual_test_suites(self) -> None:
+        manual = (REPO_ROOT / "docs" / "agents" / "verify.md").read_text(encoding="utf-8")
+        # Every suite needs a focused entry. Keep full regression outside the daily table.
+        rows = re.findall(r"^\|([^|\n]+)\| *`([^`\n]+)`", manual, re.MULTILINE)
+        scopes = {command: scope for scope, command in rows}
+
+        def command_for(filename: str) -> str:
+            return f'python3 -B -m unittest discover -s tests -p "{filename}" -v'
+
+        suites = (REPO_ROOT / "tests").glob("test_*.py")
+        self.assertEqual(set(scopes), {command_for(suite.name) for suite in suites})
+        for script in CLI_SCRIPTS:
+            self.assertIn(str(script.relative_to(REPO_ROOT)), scopes[command_for(f"test_{script.name}")])
+
     def test_all_skills_stay_within_line_budget(self) -> None:
         skill_files = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
         found_names = {p.parent.name for p in skill_files}

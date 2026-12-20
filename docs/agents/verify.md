@@ -1,16 +1,24 @@
 # dev-workflow 验证手册
 
-## 1. 改动路径 -> 必跑门禁
+## 1. 按影响范围验证
+
+开发时只跑当前改动相关的用例。合并前按同步后整个分支相对主干的累计差异，合并下表命中的检查并去重。只改普通注释可跳过代码测试。
 
 | 改动范围 | 必跑命令 | 说明 |
 | --- | --- | --- |
-| `skills/z-git/**` | `python3 -B -m unittest discover -s tests -p "test_workflow.py" -v` | 分支/项目内 worktree、local/pr 模式、`mise.toml` 规则与清理全链路 |
-| `z-git verify-candidate` | `python3 -B -m unittest discover -s tests -p "test_candidate.py" -v` | 固定候选、切片串行合入与实际子模块 checkout 核验 |
-| `skills/z-init/**` | `python3 -B -m unittest discover -s tests -p "test_bootstrap.py" -v` | 幂等初始化、`mise.toml`/`.workflow/`/`docs/` 骨架、常驻 Rule 补齐、逃逸拒绝与 Git Hook 拦截 |
-| `skills/z-task/**` | `python3 -B -m unittest discover -s tests -p "test_taskctl.py" -v` | Spec 与垂直切片任务图（DAG）校验、环检测、Frontier 计算与状态机流转 |
-| 技能文档 / 模板 / Hooks / `mise.toml` / 依赖边界 | `python3 -B -m unittest discover -s tests -p "test_repo_rules.py" -v` | 可执行仓库规范守卫（短技能行数、薄壳 `AGENTS.md`、`mise.toml ≤ 2 行`、纯标准库、Hook 一致性） |
-| 合并/删分支/清理/路径隔离核心逻辑 | `python3 -B -m unittest discover -s tests -p "test_invariants.py" -v` | 状态机、零逃逸与安全清理不变量测试 |
-| 任意改动（合并前总门禁） | `sh scripts/verify-all.sh`（或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`） | 全量测试 + Python 3.9/3.10 回退规则（若存在）+ 严格模式健康核验 + 零字节码检查 |
+| `skills/z-git/scripts/workflow.py` | `python3 -B -m unittest discover -s tests -p "test_workflow.py" -v` | 分支、工作树、合入与清理 |
+| 候选校验、子模块、同步后证据有效性 | `python3 -B -m unittest discover -s tests -p "test_candidate.py" -v` | 固定基线与候选提交 |
+| `skills/z-init/scripts/bootstrap.py`、初始化模板、受管 Hooks | `python3 -B -m unittest discover -s tests -p "test_bootstrap.py" -v` | 新项目、既有项目升级与 Hook 行为 |
+| `skills/z-task/scripts/taskctl.py` | `python3 -B -m unittest discover -s tests -p "test_taskctl.py" -v` | 任务依赖与状态流转 |
+| 技能文档、仓库文档、模板、Hooks、`mise.toml`、TOML 解析、CLI 依赖与字节码设置 | `python3 -B -m unittest discover -s tests -p "test_repo_rules.py" -v` | 文档与仓库规则。只改技能说明时跑这一组 |
+| 合并、删分支、清理或路径隔离逻辑 | `python3 -B -m unittest discover -s tests -p "test_invariants.py" -v` | 包含 post-merge 清理、跨工作树共享任务与 finish 的联动 |
+
+- 改测试跑对应套件。增删或重命名套件时同步上表并跑 `test_repo_rules.py` 核对映射。
+- 共享代码（含 `tests/helpers.py`）按调用方扩展。高危改动同时核对[不变量清单](invariants.md)。
+- 改动 pre-commit 的 TOML 校验时加跑 `test_workflow.py` 中的 `-k toml` 用例。改动仓库规则测试、`mise.toml` 或 TOML 解析时，若 `/usr/bin/python3` 为 3.9 或 3.10，用它复跑 `test_repo_rules.py`。
+- 改动工作流配置、Hook 或 CLI 运行环境时加做下节健康检查。
+
+**全量回归**仅用于影响全仓或无法可靠界定范围的改动、发布前、定期回归或明确要求全量时。执行 `sh scripts/verify-all.sh`（或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`），已覆盖的套件无需另跑。
 
 ## 2. 启动与健康检查（Launch & Doctor）
 
@@ -26,7 +34,7 @@
 ## 3. 驱动与取证（Drive & Evidence）
 
 - 所有测试夹具在 `<repo>/.workflow/runtime/tests-tmp/` 下创建隔离临时 Git 仓库（其隔离 worktree 位于各临时仓库自身的 `.workflow/worktrees/` 内），绝不触碰仓库外目录或 `~/`。
-- 取证记录：保留测试命令、退出码、通过用例数、`workflow.py doctor` 输出摘要与 `find skills -name "__pycache__"` 结果。
+- 记录选取范围、命令、退出码与用例数。执行健康检查时附上 `doctor` 摘要和字节码检查结果。
 
 ## 4. 清理边界（Cleanup）
 

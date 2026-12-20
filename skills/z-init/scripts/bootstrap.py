@@ -664,7 +664,7 @@ def plan_mise_toml(repo: Path, stacks: list[str]) -> tuple[str, tuple[Path, byte
                 f'run = "{cmd}"',
                 "",
                 "[tasks.check]",
-                'description = "Run project verification gate"',
+                'description = "Run the detected stack test task"',
                 'depends = ["test"]',
             ]
         )
@@ -1435,14 +1435,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
         verify_rel = _resolve_verify_rel_path(repo) if repo.is_dir() else "docs/agents/verify.md"
         verify_exists = repo.is_dir() and (repo / verify_rel).is_file()
-        verify_step = (
-            f"Review and trial-run existing {verify_rel} (via z-verify)."
-            if verify_exists
-            else f"Run z-verify (Branch C) to generate and trial-run {verify_rel}."
-        )
+        verify_action = "review existing" if verify_exists else "generate"
         next_steps.extend(
             [
-                verify_step,
+                f"Run z-verify (Branch C) to {verify_action} {verify_rel}. "
+                "Map affected modules and their dependents to focused checks, "
+                "list full regression separately and trial-run the narrowest available check.",
                 "If repo contains high-risk domains, run z-inv to create docs/agents/invariants.md.",
                 "Run python3 -B workflow.py doctor --strict to confirm all guardrails and verify.md are green.",
             ]

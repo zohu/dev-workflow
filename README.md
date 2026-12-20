@@ -82,9 +82,10 @@ python3 -B skills/z-init/scripts/bootstrap.py /path/to/repo --main-policy pr --i
 
 ## 本地验证
 
-首次 `git clone` 本仓后，先启用本地托管 Hook（Git 克隆不携带 `core.hooksPath`），再运行总门禁：
+首次克隆本仓后用 `git config core.hooksPath .githooks` 启用托管 Hook。日常开发和合并前按[验证手册](docs/agents/verify.md)选择受影响的测试。
+
+需要全量回归时运行以下命令。
 
 ```bash
-git config core.hooksPath .githooks
 MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify
 ```
