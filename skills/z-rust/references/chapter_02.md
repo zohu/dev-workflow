@@ -13,9 +13,7 @@ Rust compiler is a powerful tool that catches many mistakes. However, some more 
 * Potential bugs.
 * Non-idiomatic Rust.
 
-## 2.2 Always run `cargo clippy`
-
-Add the following to your daily workflow:
+## 2.2 Example of a strict Clippy check in CI
 
 ```shell
 $ cargo clippy --all-targets --all-features --locked -- -D warnings
@@ -30,7 +28,6 @@ Potential additional elements to add:
 
 * `-- -W clippy::pedantic`: lints which are rather strict or have occasional false positives.
 * `-- -W clippy::nursery`: Optionally can be added to check for new lints that are still under development.
-* ❗ Add this to your Makefile, Justfile, xtask or CI Pipeline.
 
 > Example at ApolloGraphQL
 >

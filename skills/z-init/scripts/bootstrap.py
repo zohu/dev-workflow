@@ -1439,8 +1439,7 @@ def main(argv: list[str] | None = None) -> int:
         next_steps.extend(
             [
                 f"Run z-verify (Branch C) to {verify_action} {verify_rel}. "
-                "Map affected modules and their dependents to focused checks, "
-                "list full regression separately and trial-run the narrowest available check.",
+                "Map affected modules and their dependents to focused checks. List full regression separately.",
                 "If repo contains high-risk domains, run z-inv to create docs/agents/invariants.md.",
                 "Run python3 -B workflow.py doctor --strict to confirm all guardrails and verify.md are green.",
             ]

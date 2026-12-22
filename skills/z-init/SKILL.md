@@ -30,9 +30,9 @@ disable-model-invocation: true
      - `docs/README.md` 与 `docs/rules/README.md`（仅存代码与测试无法表达的决策/外部/运维事实与暂无法机检红线，跟随 Git；严守永久文档三不写）
      - 薄壳 `AGENTS.md`（≤ 20 行；已有 `AGENTS.md` 时自动检查并幂等补入“代码化优先”与“失败固化为门禁”两条常驻 Rule）
 3. **补齐项目事实清单**：
-   - 按 `z-verify` 分支 C 生成或更新项目验证手册，建立模块、下游与检查命令的映射并试跑。脚本生成的 `mise run check` 仅汇总识别出的测试任务。核实项目实际使用的测试框架和覆盖范围后，单列全量入口。
+   - 按 `z-verify` 分支 C 生成或更新项目验证手册。脚本生成的 `mise run check` 汇总识别出的测试任务。
    - 若项目包含状态机、并发锁、重试幂等、资金账务、原子切换、解析器或 `unsafe`，同步衔接 `z-inv` 建立 `docs/agents/invariants.md`。
 4. **健康核验**：
    - 运行 `python3 -B <z-git>/scripts/workflow.py doctor --strict --repo <repo_path>`，确认 `ok: true`（`mise.toml`、Hook、配置、项目内 `worktree_root`、`.gitignore`、`docs/`、非空 `verify.md` 全部就绪）。
 
-**完成标准**：首次接入已有项目已完成前置净场、目录归位与消融整理、`mise.toml` 与 `.githooks` 已启用（未静默覆盖自定义 Hook）、`.workflow/` 与 `docs/` 骨架就绪、`AGENTS.md` 含两条常驻 Rule 且仅留不可机检内容、项目验证手册经试跑核实、`workflow.py doctor --strict` 绿灯。
+**完成标准**：首次接入已有项目已完成前置净场、目录归位与消融整理、`mise.toml` 与 `.githooks` 已启用（未静默覆盖自定义 Hook）、`.workflow/` 与 `docs/` 骨架就绪、`AGENTS.md` 含两条常驻 Rule 且仅留不可机检内容、项目验证手册已核对、`workflow.py doctor --strict` 绿灯。

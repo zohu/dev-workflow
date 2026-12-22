@@ -2,7 +2,7 @@
 
 ## 1. 按影响范围验证
 
-开发时只跑当前改动相关的用例。合并前按同步后整个分支相对主干的累计差异，合并下表命中的检查并去重。只改普通注释可跳过代码测试。
+按 `z-verify` 核对下表适用的门禁，复用仍有效的结果。只改普通注释可跳过代码测试。
 
 | 改动范围 | 必跑命令 | 说明 |
 | --- | --- | --- |
@@ -18,7 +18,7 @@
 - 改动 pre-commit 的 TOML 校验时加跑 `test_workflow.py` 中的 `-k toml` 用例。改动仓库规则测试、`mise.toml` 或 TOML 解析时，若 `/usr/bin/python3` 为 3.9 或 3.10，用它复跑 `test_repo_rules.py`。
 - 改动工作流配置、Hook 或 CLI 运行环境时加做下节健康检查。
 
-**全量回归**仅用于影响全仓或无法可靠界定范围的改动、发布前、定期回归或明确要求全量时。执行 `sh scripts/verify-all.sh`（或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`），已覆盖的套件无需另跑。
+**全量回归**按 `z-verify` 判断是否需要。入口为 `sh scripts/verify-all.sh` 或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`。
 
 ## 2. 启动与健康检查（Launch & Doctor）
 

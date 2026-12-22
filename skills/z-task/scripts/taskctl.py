@@ -887,7 +887,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         "- **Invariants:** <Core business/data invariants; link z-inv if high-risk.>\n"
         "- **Test Seams:** <Highest behavior-level seam(s) to test; prefer existing seams.>\n\n"
         "## Acceptance Criteria\n\n"
-        "- [ ] <Executable verification command from docs/agents/verify.md and expected result>\n\n"
+        "- [ ] <Expected outcome and how to verify it>\n\n"
         "## Out of Scope\n\n"
         "- <Explicitly excluded scope for this spec.>\n"
     )
@@ -946,7 +946,7 @@ def cmd_add_task(args: argparse.Namespace) -> int:
     what_body = (args.what or f"Deliver end-to-end {title}.").strip()
     accept_items = [a.strip() for a in (args.accept or []) if a.strip()]
     if not accept_items:
-        accept_items = [f"Verify {title} passes relevant commands from docs/agents/verify.md."]
+        accept_items = [f"Verify the expected outcome for {title}."]
     blocked_str = ", ".join(blocked_by) if blocked_by else "none"
 
     content = (

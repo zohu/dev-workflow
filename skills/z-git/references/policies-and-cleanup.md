@@ -83,7 +83,7 @@ python3 -B <skill_dir>/scripts/workflow.py pr \
 ## Evidence
 
 - **Before:** <旧现象 / 复现红灯测试 / 变更前截图>
-- **After:** <同步后最新提交上实跑的门禁命令、退出码与转绿输出 / 变更后截图>
+- **After:** <对当前改动有效的静态核对、实跑结果或截图>
 - **Unverified:** <受环境限制未验证的范围；若无则写 none>
 
 ## Merge Danger
@@ -102,4 +102,3 @@ EOF
 - **算法 / 状态流转**：精简伪代码或 `diff` 块展示条件与状态迁移变化。
 - **运行时调用链 / 组件结构**：缩进调用树或组件树（可用 `+` / `-` diff 标出新增与移除节点）。
 - **跨模块重排 / 多方交互**：浅层目录树 diff（仅列职责变化）或 Mermaid `sequenceDiagram` / `flowchart`。
-- **实证优先级**：涉及 UI 优先附 Before/After 截图；逻辑与脚本改动必须给出可复现的 Before/After 命令与结果。

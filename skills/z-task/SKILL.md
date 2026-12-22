@@ -42,4 +42,4 @@ description: 需要把规格、依赖或进度落盘到工作流任务态（.wor
 3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡按需在干净上下文中启动，避免长会话中途过早压缩。
 4. 全部任务卡 `done` 且总验收通过后，仅当本次产出了**代码与测试无法表达的不可逆决策（Why）、外部边界或运维变更**时才沉淀进 `docs/`（严禁复述代码实现或把任务规划搬进 `docs/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
 
-**完成标准**：临时任务态仅存于 `.workflow/tasks/<slug>/`（未污染 `docs/` 与 Git）、`taskctl.py validate <slug> --strict` 绿灯、所有切片均经真实门禁与验收并标 `done`、有长期价值的结论已沉淀进 `docs/`、Spec 已完结并可自动清理。
+**完成标准**：临时任务态仅存于 `.workflow/tasks/<slug>/`（未污染 `docs/` 与 Git）、`taskctl.py validate <slug> --strict` 绿灯、所有切片均通过验收并标 `done`、有长期价值的结论已沉淀进 `docs/`、Spec 已完结并可自动清理。

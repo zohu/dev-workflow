@@ -65,6 +65,6 @@
 1. 运行 `python3 -B <skill_dir>/scripts/bootstrap.py <repo_path> --main-policy <local|pr>`：
    - 幂等写入 `mise.toml`（标准 TOML 1.0，每条 task ≤ 2 行）、`.agents/workflow.json`、`.githooks/`、`.gitignore(.workflow/)`、`.workflow/{runtime,tasks,cache,worktrees}/`、`docs/README.md`、`docs/rules/README.md`。
    - 检查项目根 `AGENTS.md`：保留已有不可机检内容，自动补齐 `.agents/workflow.json`、`docs/` 指针与两条常驻 Rule（“代码化优先”与“失败固化为门禁”）。
-2. 按 `z-verify` 分支 C 生成或更新项目验证手册并试跑相关检查（含高危域时同步建 `docs/agents/invariants.md`）。
+2. 按 `z-verify` 分支 C 生成或更新项目验证手册（含高危域时同步建 `docs/agents/invariants.md`）。
 3. 运行 `python3 -B <z-git>/scripts/workflow.py doctor --strict --repo <repo_path>`，确认退出码 `0` 且 `ok: true`。
 4. 提交工作流接入变更，后续按 `z-git` 进入常规迭代。
