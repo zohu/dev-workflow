@@ -631,11 +631,15 @@ def plan_mise_toml(repo: Path, stacks: list[str]) -> tuple[str, tuple[Path, byte
         return "unchanged", None
 
     stack_cmds = {
-        "go": ("test:go", "Run Go tests", "go test ./..."),
-        "rust": ("test:rust", "Run Rust tests", "cargo test"),
-        "node": ("test:node", "Run Node tests", "npm test"),
-        "python": ("test:python", "Run Python tests", "python3 -B -m unittest discover -s tests -v"),
-        "swift": ("test:swift", "Run Swift tests", "swift test"),
+        "go": ("test-all:go", "Run full Go test suite (explicit request only)", "go test ./..."),
+        "rust": ("test-all:rust", "Run full Rust test suite (explicit request only)", "cargo test"),
+        "node": ("test-all:node", "Run full Node test suite (explicit request only)", "npm test"),
+        "python": (
+            "test-all:python",
+            "Run full Python test suite (explicit request only)",
+            "python3 -B -m unittest discover -s tests -v",
+        ),
+        "swift": ("test-all:swift", "Run full Swift test suite (explicit request only)", "swift test"),
     }
     tool_hints = {
         "go": '# go = "1.24"',
@@ -659,13 +663,9 @@ def plan_mise_toml(repo: Path, stacks: list[str]) -> tuple[str, tuple[Path, byte
         _, desc, cmd = stack_cmds[stacks[0]]
         lines.extend(
             [
-                "[tasks.test]",
+                "[tasks.test-all]",
                 f'description = "{desc}"',
                 f'run = "{cmd}"',
-                "",
-                "[tasks.check]",
-                'description = "Run the detected stack test task"',
-                'depends = ["test"]',
             ]
         )
     elif len(stacks) > 1:
@@ -685,16 +685,16 @@ def plan_mise_toml(repo: Path, stacks: list[str]) -> tuple[str, tuple[Path, byte
         deps_literal = ", ".join(f'"{d}"' for d in dep_names)
         lines.extend(
             [
-                "[tasks.check]",
-                'description = "Run all detected stack test tasks"',
+                "[tasks.test-all]",
+                'description = "Run all detected full test suites (explicit request only)"',
                 f"depends = [{deps_literal}]",
             ]
         )
     else:
         lines.extend(
             [
-                "[tasks.check]",
-                'description = "Configure project verification (put scripts > 2 lines in scripts/)"',
+                "[tasks.test-all]",
+                'description = "Configure full regression entrypoint (explicit request only; put scripts > 2 lines in scripts/)"',
                 'run = "echo \'Configure real checks in mise.toml or scripts/check.sh\' >&2 && exit 1"',
             ]
         )
@@ -1439,7 +1439,8 @@ def main(argv: list[str] | None = None) -> int:
         next_steps.extend(
             [
                 f"Run z-verify (Branch C) to {verify_action} {verify_rel}. "
-                "Map affected modules and their dependents to focused checks. List full regression separately.",
+                "Record targeted filter commands for affected modules and their dependents; "
+                "keep full regression explicit-request only.",
                 "If repo contains high-risk domains, run z-inv to create docs/agents/invariants.md.",
                 "Run python3 -B workflow.py doctor --strict to confirm all guardrails and verify.md are green.",
             ]

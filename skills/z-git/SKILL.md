@@ -17,13 +17,13 @@ description: 基于主干的短命分支迭代、最终交付与自动清理流�
 
 ## 2. 合并前同步与验收
 
-准备合入主干前执行：
+准备合入主干或提 PR 前执行：
 
 1. 运行 `python3 -B <skill_dir>/scripts/workflow.py sync`，将特性分支线性变基到最新主干，提前消化冲突。
 2. 运行 `python3 -B <skill_dir>/scripts/workflow.py check`，核验工作区干净、基线最新、`mise.toml` 单任务 ≤ 2 行且 `git diff` 无冲突标记、`.env` 或 `.workflow/` 误提交。
-3. 按 `z-verify` 核对已有验证是否仍覆盖同步后的分支累计差异。需要锁定固定提交核对工作区与子模块时，可用 `workflow.py verify-candidate --base <完整基线SHA> --sha <完整候选SHA> --json`（更改的子模块自动核对；额外依赖的未改子模块逐一传 `--require-submodule <路径>`）。
+3. 按 `z-verify` 复用已有验收结果：**验收卡或前序验收已标注测试通过，且之后无新代码改动、`sync` 无冲突或交叉变更时，合并与提 PR 直接复用结果、不再重跑测试**；纯文案/注释/非逻辑文档只静态核对 diff、不跑代码测试；确需补测时仅跑新增或交叉影响面的定向测试，**默认禁止在合并或提 PR 前跑全量测试（除非用户明确要求）**。需锁定固定提交与子模块时，可用 `workflow.py verify-candidate --base <完整基线SHA> --sha <完整候选SHA> --json`（额外未改子模块逐一传 `--require-submodule <路径>`）。
 
-**完成标准**：`workflow.py check` 绿灯，且最新合态已通过适用验证门禁。
+**完成标准**：`workflow.py check` 绿灯，且最新合态已完成最小范围验证或静态核对（未越界跑全量）。
 
 ## 3. 按 `main_policy` 收口并自动清理
 

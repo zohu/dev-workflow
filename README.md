@@ -11,7 +11,7 @@
 | `skills/z-git` | `z-git` | 自动触发 | 主干短命分支迭代、`local`/`pr` 双模式交付（含 PR 正文规范）、`mise.toml` 门禁检查与自动清理磁盘（尊重 ADE 自管 worktree） |
 | `skills/z-init` | `z-init` | 手动触发（`/z-init`，日常 0 上下文开销） | 新项目一键初始化、已有复杂项目三步走接入与已接入项目升级（含 `mise.toml`/Hook/常驻 Rule） |
 | `skills/z-task` | `z-task` | 按条件自动触发，也可手动 `/z-task` | 分阶段交付、跨会话续做或交接，多个交付结果需协调，或关键业务取舍影响多处验收时，先确认 Spec，再按验收、复杂度、依赖或风险做最小必要拆分，逐卡写明依赖。单会话可直接验收的单目标默认跳过。[启用与跳过标准](skills/z-task/SKILL.md#启用与跳过标准) |
-| `skills/z-verify` | `z-verify` | 自动触发 | 锁定契约、选择最小验证方式、复用有效结果、独立验收与生成 `docs/agents/verify.md` |
+| `skills/z-verify` | `z-verify` | 自动触发 | 锁定契约、按最小影响范围验证并复用已通过结果（默认不跑全量）、独立验收与生成 `docs/agents/verify.md` |
 | `skills/z-inv` | `z-inv` | 自动触发 | 高危逻辑可执行不变量校验与 `docs/agents/invariants.md` |
 
 ### 可选专项工程技能（7 项 · 自动触发）
@@ -82,9 +82,9 @@ python3 -B skills/z-init/scripts/bootstrap.py /path/to/repo --main-policy pr --i
 
 ## 本地验证
 
-首次克隆本仓后用 `git config core.hooksPath .githooks` 启用托管 Hook。日常开发和合并前按[验证手册](docs/agents/verify.md)选择受影响的测试。
+首次克隆本仓后用 `git config core.hooksPath .githooks` 启用托管 Hook。日常开发、合并与提 PR 前按[验证手册](docs/agents/verify.md)只跑受影响的定向测试并复用前序已通过结果（纯文案/注释改动可纯静态核对）。
 
-需要全量回归时运行以下命令。
+仅在用户明确要求全量回归时运行以下命令。
 
 ```bash
 MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify

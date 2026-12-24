@@ -38,7 +38,7 @@ description: 需要把规格、依赖或进度落盘到工作流任务态（.wor
 1. 运行 `python3 -B <skill_dir>/scripts/taskctl.py frontier <slug> --json` 获取当前无阻塞可执行前沿。
 2. **按依赖推进（执行方式交由 ADE）**：
    - 前置任务的必要产出可用后，该卡即可开始。串行或并行、派工及分支/worktree 安排由执行环境（ADE）决定。已有多张互不依赖且写入范围不重叠的就绪卡时，顶层主会话可按 `z-roles` 评估并发收益。
-   - 执行中通过 `taskctl.py claim <slug> <id>` 认领，完成后核验验收项并 `taskctl.py done <slug> <id>`（进程锁串行读写主仓共享的 `.workflow/tasks/<slug>/`，不进 Git 提交）；最终交付前按 `z-verify` 验收并经 `z-git` 合入主干。
+   - 执行中通过 `taskctl.py claim <slug> <id>` 认领，完成后核验验收项并 `taskctl.py done <slug> <id>`（进程锁串行读写主仓共享的 `.workflow/tasks/<slug>/`，不进 Git 提交）；各任务卡均已标注测试通过标 `done` 且之后无新代码改动、`sync` 无冲突或交叉变更时，经 `z-git` 合入或提 PR 直接复用已有验收结果、不再重跑（仅对后续改动、交叉变更或未覆盖跨卡联动按 `z-verify` 补跑最小定向检查）。
 3. **阶段边界上下文卫生**：保持阶段 1→2 在同一上下文完成；阶段 3 每张切片可直接读 `.workflow/tasks/<slug>/spec.md` + 对应任务卡按需在干净上下文中启动，避免长会话中途过早压缩。
 4. 全部任务卡 `done` 且总验收通过后，仅当本次产出了**代码与测试无法表达的不可逆决策（Why）、外部边界或运维变更**时才沉淀进 `docs/`（严禁复述代码实现或把任务规划搬进 `docs/`）；运行 `taskctl.py complete-spec <slug>` 完结 Spec，后续由 `workflow.py finish`/`cleanup` 自动清理（或显式运行 `taskctl.py clean <slug>` 立即清理）。
 

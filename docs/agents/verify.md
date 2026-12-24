@@ -2,9 +2,11 @@
 
 ## 1. 按影响范围验证
 
-按 `z-verify` 核对下表适用的门禁，复用仍有效的结果。只改普通注释可跳过代码测试。
+按 `z-verify` 核对下表适用的定向命令，直接复用前序验收或任务卡已标注通过的结果（之后无新改动且 `sync` 无冲突/交叉变更时不重跑）。纯文案、注释或非逻辑文档改动只静态核对 diff，跳过代码测试。
 
-| 改动范围 | 必跑命令 | 说明 |
+- 定向筛选命令模板：`python3 -B -m unittest discover -s tests -p "test_<suite>.py" -k "<关键词>" -v`
+
+| 改动范围 | 定向命令 | 说明 |
 | --- | --- | --- |
 | `skills/z-git/scripts/workflow.py` | `python3 -B -m unittest discover -s tests -p "test_workflow.py" -v` | 分支、工作树、合入与清理 |
 | 候选校验、子模块、同步后证据有效性 | `python3 -B -m unittest discover -s tests -p "test_candidate.py" -v` | 固定基线与候选提交 |
@@ -18,7 +20,7 @@
 - 改动 pre-commit 的 TOML 校验时加跑 `test_workflow.py` 中的 `-k toml` 用例。改动仓库规则测试、`mise.toml` 或 TOML 解析时，若 `/usr/bin/python3` 为 3.9 或 3.10，用它复跑 `test_repo_rules.py`。
 - 改动工作流配置、Hook 或 CLI 运行环境时加做下节健康检查。
 
-**全量回归**按 `z-verify` 判断是否需要。入口为 `sh scripts/verify-all.sh` 或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`。
+**全量回归**仅在用户明确要求时本地执行（日常开发、合并与提 PR 不默认跑）。入口为 `sh scripts/verify-all.sh` 或 `MISE_TRUSTED_CONFIG_PATHS="$PWD" mise run verify`。
 
 ## 2. 启动与健康检查（Launch & Doctor）
 

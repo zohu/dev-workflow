@@ -82,9 +82,9 @@ python3 -B <skill_dir>/scripts/workflow.py pr \
 
 ## Evidence
 
-- **Before:** <旧现象 / 复现红灯测试 / 变更前截图>
-- **After:** <对当前改动有效的静态核对、实跑结果或截图>
-- **Unverified:** <受环境限制未验证的范围；若无则写 none>
+- **Before:** <旧现象 / 复现红灯测试 / 变更前截图；纯文案或小改动写 n/a>
+- **After:** <复用的前序验收/任务卡测试结果、新增改动的最小范围定向测试，或纯静态 diff 核对说明 / 变更后截图>
+- **Unverified:** <未跑全量或受环境限制未验证的范围；若无则写 none>
 
 ## Merge Danger
 

@@ -64,6 +64,7 @@ class BootstrapAndHooksTests(unittest.TestCase):
         self.assertEqual(data["files"]["mise.toml"], "created")
         self.assertIn("affected modules", "\n".join(data["next_steps"]))
         self.assertIn("按影响范围", agents_text)
+        self.assertIn("不跑全量", agents_text)
 
         hooks_path = run_git(repo, "config", "--get", "core.hooksPath").stdout.strip()
         self.assertEqual(hooks_path, ".githooks")
@@ -997,15 +998,28 @@ class BootstrapAndHooksTests(unittest.TestCase):
         self.assertFalse(target_fail.exists())
         self.assertFalse(target_fail.parent.exists())
 
-        # 5. P1-13: Multi-stack mise.toml uses real depends (no fake-green echo); no-stack uses explicit exit 1
+        # 5. P1-13: Multi-stack mise.toml wires explicit-only test-all depends (no misleading check task / no fake-green echo); no-stack uses explicit exit 1
         repo_multi = self.sandbox / "multi-stack-check"
         repo_multi.mkdir()
         (repo_multi / "go.mod").write_text("module example.com/m\n", encoding="utf-8")
         (repo_multi / "package.json").write_text("{}\n", encoding="utf-8")
         run_bootstrap(str(repo_multi), "--init-git", "--json")
         multi_mise = (repo_multi / "mise.toml").read_text(encoding="utf-8")
-        self.assertIn('[tasks.check]\ndescription = "Run all detected stack test tasks"\ndepends = ["test:go", "test:node"]', multi_mise)
+        self.assertIn(
+            '[tasks.test-all]\ndescription = "Run all detected full test suites (explicit request only)"\ndepends = ["test-all:go", "test-all:node"]',
+            multi_mise,
+        )
+        self.assertNotIn("[tasks.check]", multi_mise)
         self.assertNotIn("echo 'Configure", multi_mise)
+
+        repo_single = self.sandbox / "single-stack-check"
+        repo_single.mkdir()
+        (repo_single / "go.mod").write_text("module example.com/s\n", encoding="utf-8")
+        run_bootstrap(str(repo_single), "--init-git", "--json")
+        single_mise = (repo_single / "mise.toml").read_text(encoding="utf-8")
+        self.assertIn("[tasks.test-all]", single_mise)
+        self.assertIn("explicit request only", single_mise)
+        self.assertNotIn("[tasks.check]", single_mise)
 
         repo_nostack = self.sandbox / "no-stack-check"
         res_ns = json.loads(
